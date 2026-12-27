@@ -24,9 +24,27 @@ Keep the folder where it is. Chrome loads the extension from there.
 - **Schedules** that turn blocking on at set times.
 - **Snooze** everything for 5 minutes.
 
-| Toolbar | Settings |
-| --- | --- |
-| ![Toolbar popup](docs/popup.png) | ![Settings page](docs/settings.png) |
+## Screenshots
+
+**Toolbar popup**
+
+<img src="docs/popup.png" width="320" alt="Toolbar popup with Allow, Pause and Block buttons for the current site, a focus timer and pause options">
+
+**Blocked site**
+
+![Blocked page for reddit.com](docs/blocked.png)
+
+**Choosing sites**
+
+![Settings page with a table of categories, short video feeds and your own sites](docs/settings.png)
+
+**Schedules and other blocking settings**
+
+![Settings page with schedules, blocked page message and theme](docs/schedule.png)
+
+**Stats**
+
+![Settings page with visits stopped in the last 7 days](docs/stats.png)
 
 ## Keyboard shortcuts
 
