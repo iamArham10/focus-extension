@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Site blocked</title>
+  <link rel="stylesheet" href="../shared/styles/tokens.css">
+  <link rel="stylesheet" href="blocked.css">
+</head>
+<body>
+  <main class="box">
+    <h1><span id="domainName">This site</span> is blocked</h1>
+    <p id="reasonText" class="muted">Blocked by Still</p>
+
+    <p id="messageText" class="message"></p>
+
+    <p id="sessionText" class="hidden"></p>
+
+    <div class="buttons">
+      <button id="closeTabBtn" type="button" class="btn btn-primary">Close tab</button>
+      <button id="goBackBtn" type="button" class="btn hidden">Go back</button>
+    </div>
+
+    <!-- Hidden during locked timers and for feed rules such as YouTube Shorts -->
+    <section id="emergencySection" class="pass hidden">
+      <button id="revealPassBtn" type="button" class="btn-link">I need this site for 5 minutes</button>
+      <div id="passDrawer" class="hidden">
+        <p id="passHint"></p>
+        <input id="phraseInput" type="text" class="hidden" autocomplete="off" spellcheck="false" aria-label="Confirmation phrase">
+        <button id="confirmPassBtn" type="button" class="btn" disabled>Wait 5s</button>
+      </div>
+    </section>
+
+    <p id="lockedNotice" class="notice hidden">The timer is locked, so this site stays blocked until it ends.</p>
+
+    <footer class="footer">
+      <span id="statsLine"></span>
+      <button id="settingsBtn" type="button" class="btn-link">Change blocked sites</button>
+    </footer>
+  </main>
+
+  <script type="module" src="blocked.js"></script>
+</body>
+</html>

@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Still settings</title>
+  <link rel="stylesheet" href="../shared/styles/tokens.css">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <!-- First run -->
+  <main id="welcomeView" class="page hidden">
+    <header class="page-header">
+      <img src="../../icons/icon-48.png" alt="" width="28" height="28">
+      <h1>Set up Still</h1>
+    </header>
+
+    <h2>What should Still do with these sites?</h2>
+    <p>Block stops a site from opening. Pause makes you wait a few seconds first.</p>
+    <table id="welcomeCategories" class="table"></table>
+
+    <h2>Pause</h2>
+    <p>
+      <label for="welcomeDuration">Wait time</label>
+      <select id="welcomeDuration"></select>
+    </p>
+    <label class="check">
+      <input id="welcomePauseAll" type="checkbox">
+      <span>Pause before every website, not just the ones above
+        <small>Login pages, search engines and localhost are skipped.</small></span>
+    </label>
+
+    <p class="actions">
+      <button id="finishWelcomeBtn" type="button" class="btn btn-primary">Save</button>
+      <button id="skipWelcomeBtn" type="button" class="btn-link">Skip to all settings</button>
+    </p>
+  </main>
+
+  <!-- Settings -->
+  <div id="dashboardView" class="page">
+    <header class="page-header">
+      <img src="../../icons/icon-48.png" alt="" width="28" height="28">
+      <h1>Still settings</h1>
+      <button id="replayWelcomeBtn" type="button" class="btn-link">Run setup again</button>
+    </header>
+
+    <div class="tabs" role="tablist" aria-label="Settings sections">
+      <button type="button" class="tab active" role="tab" aria-selected="true" aria-controls="tab-sites" data-tab="sites">Sites</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-pause" data-tab="pause">Pause</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-focus" data-tab="focus">Blocking</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-insights" data-tab="insights">Stats and backup</button>
+    </div>
+
+    <main>
+      <p id="lockedBanner" class="notice hidden" role="status">A locked timer is running. You can't loosen blocking until it ends.</p>
+
+      <!-- Sites -->
+      <section id="tab-sites" class="tab-panel" role="tabpanel" aria-label="Sites">
+        <h2>Categories</h2>
+        <p>Block stops a site from opening. Pause makes you wait a few seconds first.</p>
+        <table id="categoriesList" class="table"></table>
+
+        <h2>Short video feeds</h2>
+        <p>These stay blocked even when the rest of the site is allowed.</p>
+        <div id="subpathList"></div>
+
+        <h2>Your sites</h2>
+        <p>Rules you add here override the categories above.</p>
+        <form id="addRuleForm" class="add-rule">
+          <label for="rulePatternInput" class="sr-only">Website address</label>
+          <input id="rulePatternInput" type="text" aria-describedby="ruleError" placeholder="example.com or example.com/page" required>
+          <select id="ruleActionSelect" aria-label="Rule">
+            <option value="block">Block</option>
+            <option value="pause">Pause</option>
+            <option value="allow">Allow</option>
+          </select>
+          <button type="submit" class="btn btn-primary">Add</button>
+        </form>
+        <p id="ruleError" class="error hidden" role="alert"></p>
+
+        <div id="ruleFilterBar" class="filter" role="group" aria-label="Filter your sites">
+          Show:
+          <button type="button" class="btn-link" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="btn-link" data-filter="block" aria-pressed="false">Blocked</button>
+          <button type="button" class="btn-link" data-filter="pause" aria-pressed="false">Paused</button>
+          <button type="button" class="btn-link" data-filter="allow" aria-pressed="false">Allowed</button>
+        </div>
+        <table id="customRulesList" class="table"></table>
+      </section>
+
+      <!-- Pause -->
+      <section id="tab-pause" class="tab-panel hidden" role="tabpanel" aria-label="Pause">
+        <h2>Pause</h2>
+        <label class="check">
+          <input id="optPauseEnabled" type="checkbox">
+          <span>Pause before opening sites</span>
+        </label>
+        <label class="check">
+          <input id="optPauseAll" type="checkbox">
+          <span>Pause before every website
+            <small>Except sites you allow and the pages skipped below.</small></span>
+        </label>
+
+        <h2>Pause screen</h2>
+        <div class="with-preview">
+          <div>
+            <fieldset>
+              <legend>Type</legend>
+              <div id="pauseStyleOptions"></div>
+            </fieldset>
+            <p class="field">
+              <label for="optPauseDuration">Wait time</label>
+              <select id="optPauseDuration"></select>
+            </p>
+            <p class="field">
+              <label for="optDefaultPass">Then allow the site for</label>
+              <select id="optDefaultPass"></select>
+            </p>
+          </div>
+
+          <div class="preview" aria-hidden="true">
+            <strong>example.com</strong>
+            <div id="previewCue"></div>
+            <div class="preview-bar"><div></div></div>
+            <div id="previewIntentionMock" class="preview-input">What do you need here?</div>
+            <span class="preview-btn preview-btn-primary">Close tab</span>
+            <span id="previewContinueMock" class="preview-btn"></span>
+          </div>
+        </div>
+
+        <h2>Repeat visits</h2>
+        <label class="check">
+          <input id="optEscalating" type="checkbox">
+          <span>Wait longer each time I reopen a site
+            <small>Adds 3 seconds per visit within an hour, up to a limit.</small></span>
+        </label>
+        <label class="check">
+          <input id="optTopBar" type="checkbox">
+          <span>Show time left as a thin line at the top of the page</span>
+        </label>
+
+        <h2>Never pause</h2>
+        <label class="check">
+          <input id="optSkipAuth" type="checkbox">
+          <span>Login pages
+            <small>Keeps "Sign in with Google" and similar logins working.</small></span>
+        </label>
+        <label class="check">
+          <input id="optSkipSearch" type="checkbox">
+          <span>Search engines
+            <small>Google, DuckDuckGo, Bing and others, unless you add a rule for them.</small></span>
+        </label>
+        <label class="check">
+          <input id="optSkipLocalhost" type="checkbox">
+          <span>Localhost and local network addresses</span>
+        </label>
+      </section>
+
+      <!-- Blocking -->
+      <section id="tab-focus" class="tab-panel hidden" role="tabpanel" aria-label="Blocking">
+        <h2>Turning blocking off</h2>
+        <fieldset>
+          <legend class="sr-only">How hard it is to turn blocking off</legend>
+          <div id="strictnessOptions"></div>
+        </fieldset>
+
+        <h2>Schedule</h2>
+        <p>Turns blocking on by itself at the times you set.</p>
+        <div id="schedulesList"></div>
+        <button id="addScheduleBtn" type="button" class="btn">Add schedule</button>
+
+        <h2>Blocked page</h2>
+        <p class="field field-wide">
+          <label for="optMantra">Message to show</label>
+          <input id="optMantra" type="text" maxlength="140">
+        </p>
+        <p class="field field-wide">
+          <label for="optCustomRedirect">Or open this page instead</label>
+          <input id="optCustomRedirect" type="text" aria-describedby="redirectError" placeholder="https://">
+        </p>
+        <p id="redirectError" class="error hidden" role="alert"></p>
+
+        <h2>Appearance</h2>
+        <p class="field">
+          <label for="optTheme">Theme</label>
+          <select id="optTheme">
+            <option value="system">Same as system</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </p>
+
+        <h2>Keyboard shortcuts</h2>
+        <table class="table">
+          <tbody>
+            <tr><td>Turn blocking on or off</td><td>Alt+Shift+F</td></tr>
+            <tr><td>Turn pause on every website on or off</td><td>Alt+Shift+P</td></tr>
+            <tr><td>Close the tab from a pause or blocked page</td><td>Esc</td></tr>
+          </tbody>
+        </table>
+        <p class="muted">To change these, go to chrome://extensions/shortcuts.</p>
+      </section>
+
+      <!-- Stats and backup -->
+      <section id="tab-insights" class="tab-panel hidden" role="tabpanel" aria-label="Stats and backup">
+        <h2>Last 7 days</h2>
+        <table class="table totals">
+          <tbody>
+            <tr><td>Visits stopped</td><td id="kpiResisted">0</td></tr>
+            <tr><td>Visits continued after a pause</td><td id="kpiContinued">0</td></tr>
+            <tr><td>Time on focus timers</td><td id="kpiFocused">0 min</td></tr>
+            <tr><td>Time saved, guessing 4 minutes per stopped visit</td><td id="kpiTimeSaved">0 min</td></tr>
+          </tbody>
+        </table>
+
+        <h2>Visits stopped per day</h2>
+        <table id="weekChart" class="chart"></table>
+
+        <h2>Sites</h2>
+        <table id="topDomainsList" class="table totals"></table>
+        <p class="muted">Stats are kept on this computer for 30 days.</p>
+
+        <h2>Backup</h2>
+        <p class="actions">
+          <button id="exportBtn" type="button" class="btn">Export settings</button>
+          <button id="importBtn" type="button" class="btn">Import settings</button>
+          <input id="importInput" type="file" accept="application/json" class="sr-only" tabindex="-1" aria-hidden="true">
+        </p>
+
+        <h2>Reset</h2>
+        <p class="actions">
+          <button id="clearStatsBtn" type="button" class="btn">Clear stats</button>
+          <button id="resetDefaultsBtn" type="button" class="btn">Reset all settings</button>
+        </p>
+      </section>
+    </main>
+  </div>
+
+  <div id="saveToast" class="toast hidden" role="status" aria-live="polite">Saved</div>
+
+  <script type="module" src="options.js"></script>
+</body>
+</html>

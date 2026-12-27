@@ -1,0 +1,12 @@
+{
+  "name": "still-focus-extension",
+  "version": "1.0.0",
+  "description": "Still — Focus Blocker & Mindful Pause Chrome Extension (Manifest V3)",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "icons": "node scripts/generate-icons.mjs",
+    "test": "node --test tests/*.test.js",
+    "verify": "node scripts/verify-extension.mjs"
+  }
+}

@@ -1,0 +1,184 @@
+/* Shared colours and form controls for the popup, settings and blocked page. */
+
+:root {
+  color-scheme: light;
+  --bg: #fff;
+  --bg-alt: #f5f5f5;
+  --text: #333;
+  --text-muted: #666;
+  --border: #ddd;
+  --border-input: #aaa;
+  --link: #2a6496;
+  --primary: #2e6da4;
+  --primary-hover: #245682;
+  --button: #f5f5f5;
+  --button-hover: #e6e6e6;
+  --danger: #a94442;
+  --notice-bg: #fcf8e3;
+  --notice-border: #e5d9a8;
+  --notice-text: #66512c;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #222;
+  --bg-alt: #2c2c2c;
+  --text: #ddd;
+  --text-muted: #aaa;
+  --border: #444;
+  --border-input: #777;
+  --link: #7ab8e6;
+  --button: #333;
+  --button-hover: #404040;
+  --danger: #e58a88;
+  --notice-bg: #3a3420;
+  --notice-border: #5c5230;
+  --notice-text: #e8d9a8;
+}
+
+/* Same values as above, for "match system". */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #222;
+    --bg-alt: #2c2c2c;
+    --text: #ddd;
+    --text-muted: #aaa;
+    --border: #444;
+    --border-input: #777;
+    --link: #7ab8e6;
+    --button: #333;
+    --button-hover: #404040;
+    --danger: #e58a88;
+    --notice-bg: #3a3420;
+    --notice-border: #5c5230;
+    --notice-text: #e8d9a8;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.43 Arial, Helvetica, sans-serif;
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 1px;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+input[type="text"],
+input[type="number"],
+input[type="time"],
+select {
+  height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-input);
+  border-radius: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.btn {
+  padding: 5px 12px;
+  border: 1px solid var(--border-input);
+  border-radius: 0;
+  background: var(--button);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--button-hover);
+}
+
+.btn-primary,
+.btn-group .btn.active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.btn-primary:hover:not(:disabled),
+.btn-group .btn.active:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.btn-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  cursor: pointer;
+}
+
+.btn-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+button:disabled,
+input:disabled,
+select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Buttons joined in a row, one of them pressed */
+.btn-group {
+  display: flex;
+}
+
+.btn-group .btn {
+  flex: 1;
+}
+
+.btn-group .btn + .btn {
+  margin-left: -1px;
+}
+
+.btn-group .btn:focus-visible {
+  position: relative;
+}
+
+.notice {
+  padding: 8px 12px;
+  border: 1px solid var(--notice-border);
+  background: var(--notice-bg);
+  color: var(--notice-text);
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+}
+
+.hidden {
+  display: none !important;
+}

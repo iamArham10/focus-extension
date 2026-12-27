@@ -1,0 +1,1063 @@
+/**
+ * Still — Settings page
+ */
+
+import {
+  CATEGORY_CATALOG,
+  SUBPATH_PRESETS,
+  createDefaultConfig,
+  mergeConfig
+} from '../shared/defaults.js';
+import { evaluateUrl, normalizePattern } from '../shared/matcher.js';
+import { getEffectiveModes, parseTimeToMinutes } from '../shared/schedule.js';
+import { getStats, getTodayKey } from '../shared/storage.js';
+
+let config = null;
+let welcomeDraft = null;
+let modes = null;
+let stats = {};
+let activeTab = 'sites';
+let ruleFilter = 'all';
+const expandedCategories = new Set();
+let toastTimer = null;
+const armedConfirmTimers = new Map();
+
+const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const PAUSE_DURATIONS = [3, 5, 10, 15, 30];
+const PASS_OPTIONS = [
+  { label: '5 minutes', value: 5 },
+  { label: '15 minutes', value: 15 },
+  { label: '30 minutes', value: 30 },
+  { label: 'This visit', value: 0 }
+];
+
+const CATEGORY_ACTIONS = [
+  { value: 'off', label: 'Off' },
+  { value: 'pause', label: 'Pause' },
+  { value: 'block', label: 'Block' }
+];
+
+const PAUSE_STYLES = [
+  { id: 'breathing', title: 'Breathing', desc: 'Breathe in and out while you wait.' },
+  { id: 'countdown', title: 'Countdown', desc: 'Just a timer.' },
+  { id: 'intention', title: 'Ask me why', desc: 'You write what you need the site for before it opens.' }
+];
+
+const STRICTNESS_LEVELS = [
+  { id: 'gentle', title: 'Easy', desc: 'Turn blocking off or snooze it whenever you want.' },
+  {
+    id: 'friction',
+    title: 'Slow me down',
+    desc: 'Hold a button for 5 seconds, or type a phrase on the blocked page. The keyboard shortcut only turns blocking on.'
+  },
+  {
+    id: 'locked',
+    title: 'Lock focus timers',
+    desc: "New focus timers are locked by default, so you can't loosen blocking until they end."
+  }
+];
+
+const els = {
+  welcomeView: document.getElementById('welcomeView'),
+  dashboardView: document.getElementById('dashboardView'),
+  welcomeCategories: document.getElementById('welcomeCategories'),
+  welcomePauseAll: document.getElementById('welcomePauseAll'),
+  welcomeDuration: document.getElementById('welcomeDuration'),
+  finishWelcomeBtn: document.getElementById('finishWelcomeBtn'),
+  skipWelcomeBtn: document.getElementById('skipWelcomeBtn'),
+  replayWelcomeBtn: document.getElementById('replayWelcomeBtn'),
+  lockedBanner: document.getElementById('lockedBanner'),
+  categoriesList: document.getElementById('categoriesList'),
+  subpathList: document.getElementById('subpathList'),
+  addRuleForm: document.getElementById('addRuleForm'),
+  rulePatternInput: document.getElementById('rulePatternInput'),
+  ruleActionSelect: document.getElementById('ruleActionSelect'),
+  ruleError: document.getElementById('ruleError'),
+  ruleFilterBar: document.getElementById('ruleFilterBar'),
+  customRulesList: document.getElementById('customRulesList'),
+  optPauseEnabled: document.getElementById('optPauseEnabled'),
+  optPauseAll: document.getElementById('optPauseAll'),
+  pauseStyleOptions: document.getElementById('pauseStyleOptions'),
+  optPauseDuration: document.getElementById('optPauseDuration'),
+  optDefaultPass: document.getElementById('optDefaultPass'),
+  optEscalating: document.getElementById('optEscalating'),
+  optTopBar: document.getElementById('optTopBar'),
+  optSkipAuth: document.getElementById('optSkipAuth'),
+  optSkipSearch: document.getElementById('optSkipSearch'),
+  optSkipLocalhost: document.getElementById('optSkipLocalhost'),
+  previewCue: document.getElementById('previewCue'),
+  previewIntentionMock: document.getElementById('previewIntentionMock'),
+  previewContinueMock: document.getElementById('previewContinueMock'),
+  strictnessOptions: document.getElementById('strictnessOptions'),
+  optMantra: document.getElementById('optMantra'),
+  optCustomRedirect: document.getElementById('optCustomRedirect'),
+  redirectError: document.getElementById('redirectError'),
+  optTheme: document.getElementById('optTheme'),
+  addScheduleBtn: document.getElementById('addScheduleBtn'),
+  schedulesList: document.getElementById('schedulesList'),
+  kpiResisted: document.getElementById('kpiResisted'),
+  kpiTimeSaved: document.getElementById('kpiTimeSaved'),
+  kpiFocused: document.getElementById('kpiFocused'),
+  kpiContinued: document.getElementById('kpiContinued'),
+  weekChart: document.getElementById('weekChart'),
+  topDomainsList: document.getElementById('topDomainsList'),
+  exportBtn: document.getElementById('exportBtn'),
+  importBtn: document.getElementById('importBtn'),
+  importInput: document.getElementById('importInput'),
+  clearStatsBtn: document.getElementById('clearStatsBtn'),
+  resetDefaultsBtn: document.getElementById('resetDefaultsBtn'),
+  saveToast: document.getElementById('saveToast')
+};
+
+function applyTheme(theme) {
+  if (theme === 'dark' || theme === 'light') {
+    document.documentElement.setAttribute('data-theme', theme);
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+  }
+}
+
+function showToast(text = 'Saved') {
+  els.saveToast.textContent = text;
+  els.saveToast.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => els.saveToast.classList.add('hidden'), 2000);
+}
+
+/**
+ * Two-step inline confirmation for destructive actions (first click arms for 4s, second executes).
+ */
+function requireTwoStepConfirm(button, key, defaultLabel, confirmLabel) {
+  if (armedConfirmTimers.has(key)) {
+    clearTimeout(armedConfirmTimers.get(key));
+    armedConfirmTimers.delete(key);
+    button.classList.remove('confirm-armed');
+    button.textContent = defaultLabel;
+    return true;
+  }
+
+  button.classList.add('confirm-armed');
+  button.textContent = confirmLabel;
+  const tid = setTimeout(() => {
+    armedConfirmTimers.delete(key);
+    button.classList.remove('confirm-armed');
+    button.textContent = defaultLabel;
+  }, 4000);
+  armedConfirmTimers.set(key, tid);
+  return false;
+}
+
+async function persistConfig(toastMsg = 'Saved') {
+  const res = await chrome.runtime.sendMessage({ type: 'UPDATE_CONFIG', config });
+  if (res?.ok && res.config) {
+    config = res.config;
+    modes = res.modes || getEffectiveModes(config);
+    showToast(toastMsg);
+  } else {
+    showToast(res?.error || 'Could not save changes');
+    // Reload authoritative state from background if rejected (e.g. locked session)
+    await refreshStateFromBackground();
+    return false;
+  }
+  renderAll();
+  return true;
+}
+
+async function refreshStateFromBackground() {
+  const [stateRes, allStats] = await Promise.all([
+    chrome.runtime.sendMessage({ type: 'GET_STATE' }),
+    getStats()
+  ]);
+  if (!stateRes?.ok) return;
+  config = stateRes.config;
+  modes = stateRes.modes;
+  stats = allStats;
+  const hash = window.location.hash.replace(/^#/, '');
+  if (config.onboarded && hash !== 'welcome' && !els.welcomeView.classList.contains('hidden')) {
+    showWelcome(false);
+    setActiveTab(hash || 'sites');
+  }
+  renderAll();
+}
+
+function setActiveTab(tabName) {
+  const validTabs = ['sites', 'pause', 'focus', 'insights'];
+  activeTab = validTabs.includes(tabName) ? tabName : 'sites';
+
+  for (const btn of document.querySelectorAll('.tab')) {
+    const isActive = btn.dataset.tab === activeTab;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-selected', String(isActive));
+  }
+  for (const panel of document.querySelectorAll('.tab-panel')) {
+    panel.classList.toggle('hidden', panel.id !== `tab-${activeTab}`);
+  }
+}
+
+function showWelcome(visible) {
+  if (visible && modes?.sessionLocked) {
+    showToast('Not available while a locked timer is running');
+    return;
+  }
+  if (visible) {
+    welcomeDraft = structuredClone(config);
+  }
+  els.welcomeView.classList.toggle('hidden', !visible);
+  els.dashboardView.classList.toggle('hidden', visible);
+  if (visible) renderWelcome();
+}
+
+/** Small DOM helper: el('td', { className: 'x' }, child, 'text'). */
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  Object.assign(node, props);
+  node.append(...children);
+  return node;
+}
+
+/** Native checkbox or radio with its label, and an optional line of help text. */
+function checkRow({ type = 'checkbox', id, name = '', title, desc, checked, disabled = false, onChange }) {
+  const input = el('input', { type, id, name, checked, disabled });
+  input.addEventListener('change', () => onChange(input.checked));
+  const text = el('span', {}, title);
+  if (desc) text.append(el('small', {}, desc));
+  return el('label', { className: 'check' }, input, text);
+}
+
+function fillSelect(select, options, value) {
+  select.replaceChildren(
+    ...options.map((opt) => el('option', { value: String(opt.value), selected: opt.value === value }, opt.label))
+  );
+}
+
+function durationOptions(current) {
+  // Keep a value from an imported backup selectable even if it is not one of ours
+  const values = PAUSE_DURATIONS.includes(current)
+    ? PAUSE_DURATIONS
+    : [...PAUSE_DURATIONS, current].sort((a, b) => a - b);
+  return values.map((sec) => ({ label: `${sec} seconds`, value: sec }));
+}
+
+function getCategoryMode(catCfg) {
+  return catCfg.enabled ? catCfg.action : 'off';
+}
+
+function setCategoryMode(catCfg, mode) {
+  catCfg.enabled = mode !== 'off';
+  if (mode !== 'off') catCfg.action = mode;
+}
+
+/** Off / Pause / Block radio cells for one category row. */
+function categoryRadioCells(prefix, catId, catCfg, locked, onPick) {
+  const mode = getCategoryMode(catCfg);
+  return CATEGORY_ACTIONS.map((opt) => {
+    const input = el('input', {
+      type: 'radio',
+      id: `${prefix}-${catId}-${opt.value}`,
+      name: `${prefix}-${catId}`,
+      checked: mode === opt.value,
+      disabled: locked && mode === 'block' && opt.value !== 'block'
+    });
+    input.setAttribute('aria-label', `${CATEGORY_CATALOG[catId].label}: ${opt.label}`);
+    input.addEventListener('change', () => onPick(opt));
+    return el('td', { className: 'pick' }, el('label', {}, input));
+  });
+}
+
+function categoryTableHead(withEditColumn) {
+  const row = el('tr', {}, el('th', { scope: 'col' }, 'Category'));
+  for (const opt of CATEGORY_ACTIONS) {
+    row.append(el('th', { scope: 'col', className: 'pick' }, opt.label));
+  }
+  if (withEditColumn) row.append(el('th', { scope: 'col', className: 'edit' }, 'Sites'));
+  return el('thead', {}, row);
+}
+
+function renderWelcome() {
+  const target = welcomeDraft || config;
+  const body = el('tbody');
+  for (const [catId, catDef] of Object.entries(CATEGORY_CATALOG)) {
+    const catCfg = target.categories[catId];
+    body.append(
+      el(
+        'tr',
+        {},
+        el('th', { scope: 'row' }, catDef.label, el('small', {}, `${catDef.domains.slice(0, 4).join(', ')}…`)),
+        ...categoryRadioCells('welcome', catId, catCfg, false, (opt) => setCategoryMode(catCfg, opt.value))
+      )
+    );
+  }
+  els.welcomeCategories.replaceChildren(categoryTableHead(false), body);
+  els.welcomePauseAll.checked = Boolean(target.pause.pauseAllWebsites);
+  fillSelect(els.welcomeDuration, durationOptions(target.pause.durationSec), target.pause.durationSec);
+}
+
+function renderCategories() {
+  const locked = Boolean(modes?.sessionLocked);
+  const body = el('tbody');
+
+  for (const [catId, catDef] of Object.entries(CATEGORY_CATALOG)) {
+    const catCfg = config.categories[catId];
+    const disabledSet = new Set(catCfg.disabledDomains || []);
+    const activeCount = catDef.domains.filter((d) => !disabledSet.has(d)).length;
+    const isExpanded = expandedCategories.has(catId);
+
+    const editBtn = el(
+      'button',
+      { type: 'button', id: `edit-${catId}`, className: 'btn-link category-expand-btn' },
+      isExpanded ? 'Close' : `${activeCount} of ${catDef.domains.length}`
+    );
+    editBtn.setAttribute('aria-expanded', String(isExpanded));
+    editBtn.setAttribute('aria-label', `${isExpanded ? 'Close' : 'Choose'} ${catDef.label} sites`);
+    editBtn.addEventListener('click', () => {
+      if (isExpanded) expandedCategories.delete(catId);
+      else expandedCategories.add(catId);
+      keepFocus(renderCategories);
+    });
+
+    body.append(
+      el(
+        'tr',
+        {},
+        el('th', { scope: 'row' }, catDef.label, el('small', {}, catDef.description)),
+        ...categoryRadioCells('cat', catId, catCfg, locked, async (opt) => {
+          setCategoryMode(config.categories[catId], opt.value);
+          await persistConfig();
+        }),
+        el('td', { className: 'edit' }, editBtn)
+      )
+    );
+
+    if (isExpanded) {
+      const domains = el('div', { className: 'domains' });
+      for (const domain of catDef.domains) {
+        const included = !disabledSet.has(domain);
+        domains.append(
+          checkRow({
+            id: `domain-${catId}-${domain}`,
+            title: domain,
+            checked: included,
+            disabled: locked && getCategoryMode(catCfg) === 'block' && included,
+            onChange: async (checked) => {
+              const next = new Set(config.categories[catId].disabledDomains || []);
+              if (checked) next.delete(domain);
+              else next.add(domain);
+              config.categories[catId].disabledDomains = [...next];
+              await persistConfig();
+            }
+          })
+        );
+      }
+      body.append(el('tr', {}, el('td', { colSpan: 5 }, domains)));
+    }
+  }
+
+  els.categoriesList.replaceChildren(categoryTableHead(true), body);
+}
+
+function renderSubpaths() {
+  const locked = Boolean(modes?.sessionLocked);
+  els.subpathList.replaceChildren(
+    ...Object.entries(SUBPATH_PRESETS).map(([key, meta]) => {
+      const enabled = Boolean(config.subpathRules[key]?.enabled);
+      return checkRow({
+        id: `subpath-${key}`,
+        title: `Block ${meta.label}`,
+        checked: enabled,
+        disabled: locked && enabled,
+        onChange: async (checked) => {
+          config.subpathRules[key].enabled = checked;
+          await persistConfig();
+        }
+      });
+    })
+  );
+}
+
+function renderCustomRules() {
+  const locked = Boolean(modes?.sessionLocked);
+
+  // While locked, only allow adding new 'block' rules (prevent adding Allow/Pause bypasses)
+  for (const opt of els.ruleActionSelect.options) {
+    if (opt.value !== 'block') {
+      opt.disabled = locked;
+    }
+  }
+  if (locked && els.ruleActionSelect.value !== 'block') {
+    els.ruleActionSelect.value = 'block';
+  }
+
+  const allRules = config.customRules || [];
+  els.ruleFilterBar.classList.toggle('hidden', allRules.length === 0);
+  for (const b of els.ruleFilterBar.querySelectorAll('button[data-filter]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.filter === ruleFilter));
+  }
+
+  const rules = allRules.filter((r) => ruleFilter === 'all' || r.action === ruleFilter);
+  if (rules.length === 0) {
+    const text = allRules.length === 0 ? "You haven't added any sites yet." : 'No sites with this rule.';
+    els.customRulesList.replaceChildren(el('tbody', {}, el('tr', {}, el('td', { className: 'muted' }, text))));
+    return;
+  }
+
+  const body = el('tbody');
+  for (const rule of rules) {
+    const isLockedBlock = locked && rule.action === 'block';
+
+    const select = el('select', { id: `rule-action-${rule.id}`, disabled: isLockedBlock });
+    select.setAttribute('aria-label', `Rule for ${rule.pattern}`);
+    fillSelect(
+      select,
+      [
+        { value: 'block', label: 'Block' },
+        { value: 'pause', label: 'Pause' },
+        { value: 'allow', label: 'Allow' }
+      ],
+      rule.action
+    );
+    select.addEventListener('change', async () => {
+      rule.action = select.value;
+      await persistConfig();
+    });
+
+    const removeBtn = el(
+      'button',
+      { type: 'button', className: 'btn-link', disabled: isLockedBlock },
+      'Remove'
+    );
+    removeBtn.setAttribute('aria-label', `Remove ${rule.pattern}`);
+    removeBtn.addEventListener('click', async () => {
+      config.customRules = config.customRules.filter((r) => r.id !== rule.id);
+      await persistConfig('Removed');
+    });
+
+    body.append(
+      el(
+        'tr',
+        {},
+        el('td', { className: 'rule-pattern' }, rule.pattern),
+        el('td', { className: 'rule-action' }, select),
+        el('td', { className: 'rule-remove' }, removeBtn)
+      )
+    );
+  }
+  els.customRulesList.replaceChildren(body);
+}
+
+function renderPauseTab() {
+  const { pause } = config;
+  els.optPauseEnabled.checked = Boolean(pause.enabled);
+  els.optPauseAll.checked = Boolean(pause.pauseAllWebsites);
+  els.optPauseAll.disabled = !pause.enabled;
+
+  els.optEscalating.checked = Boolean(pause.escalatingDelay);
+  els.optTopBar.checked = Boolean(pause.showTopProgressBar);
+  els.optSkipAuth.checked = Boolean(pause.skipAuthFlows);
+  els.optSkipSearch.checked = Boolean(pause.skipSearchEngines);
+  els.optSkipLocalhost.checked = Boolean(pause.skipLocalhost);
+
+  els.pauseStyleOptions.replaceChildren(
+    ...PAUSE_STYLES.map((st) =>
+      checkRow({
+        type: 'radio',
+        id: `pause-style-${st.id}`,
+        name: 'pause-style',
+        title: st.title,
+        desc: st.desc,
+        checked: pause.style === st.id,
+        onChange: async () => {
+          config.pause.style = st.id;
+          await persistConfig();
+        }
+      })
+    )
+  );
+  fillSelect(els.optPauseDuration, durationOptions(pause.durationSec), pause.durationSec);
+  fillSelect(els.optDefaultPass, PASS_OPTIONS, pause.defaultPassMinutes);
+
+  // Preview
+  els.previewCue.textContent =
+    pause.style === 'breathing' ? `Breathe in (${pause.durationSec})` : `Wait ${pause.durationSec} seconds`;
+  els.previewIntentionMock.classList.toggle('hidden', pause.style !== 'intention');
+  els.previewContinueMock.textContent =
+    pause.defaultPassMinutes > 0 ? `Continue for ${pause.defaultPassMinutes} min` : 'Continue';
+}
+
+/** Problems and special cases worth pointing out. Returns '' for an ordinary schedule. */
+function getScheduleNote(sched) {
+  if (!sched.days || sched.days.length === 0) return 'Pick at least one day.';
+  if (!sched.applyBlock && !sched.applyPauseAll) return 'Pick what this schedule should do.';
+  const s = parseTimeToMinutes(sched.start);
+  const e = parseTimeToMinutes(sched.end);
+  if (s !== null && e !== null) {
+    if (s === e) return 'Runs all day.';
+    if (s > e) return 'Ends the next day.';
+  }
+  return '';
+}
+
+function renderSchedule(sched, locked) {
+  const id = `sched-${sched.id}`;
+  const save = (apply) => async (value) => {
+    apply(value);
+    await persistConfig();
+  };
+
+  const nameInput = el('input', {
+    type: 'text',
+    id: `${id}-name`,
+    className: 'schedule-name',
+    value: sched.name || 'Schedule'
+  });
+  nameInput.setAttribute('aria-label', 'Schedule name');
+  nameInput.addEventListener('change', () => save((v) => (sched.name = v))(nameInput.value.trim() || 'Schedule'));
+
+  const delBtn = el('button', { type: 'button', className: 'btn-link', disabled: locked }, 'Delete');
+  delBtn.addEventListener('click', async () => {
+    if (!requireTwoStepConfirm(delBtn, `del-sched-${sched.id}`, 'Delete', 'Click again to delete')) return;
+    config.schedules = config.schedules.filter((s) => s.id !== sched.id);
+    await persistConfig('Schedule deleted');
+  });
+
+  const days = el('div', { className: 'schedule-row' });
+  days.setAttribute('role', 'group');
+  days.setAttribute('aria-label', 'Days');
+  DAY_LABELS.forEach((label, idx) => {
+    days.append(
+      checkRow({
+        id: `${id}-day-${idx}`,
+        title: label,
+        checked: (sched.days || []).includes(idx),
+        disabled: locked,
+        onChange: save((checked) => {
+          const set = new Set(sched.days || []);
+          if (checked) set.add(idx);
+          else set.delete(idx);
+          sched.days = [...set].sort();
+        })
+      })
+    );
+  });
+
+  const timeInput = (key, label, fallback) => {
+    const input = el('input', {
+      type: 'time',
+      id: `${id}-${key}`,
+      value: sched[key] || fallback,
+      disabled: locked
+    });
+    input.setAttribute('aria-label', label);
+    input.addEventListener('change', () => save((v) => (sched[key] = v))(input.value));
+    return input;
+  };
+
+  const card = el(
+    'div',
+    { className: 'schedule' },
+    el(
+      'div',
+      { className: 'schedule-row' },
+      checkRow({
+        id: `${id}-enabled`,
+        title: 'On',
+        checked: Boolean(sched.enabled),
+        disabled: locked && Boolean(sched.enabled),
+        onChange: save((checked) => (sched.enabled = checked))
+      }),
+      nameInput,
+      delBtn
+    ),
+    days,
+    el(
+      'div',
+      { className: 'schedule-row' },
+      el(
+        'div',
+        { className: 'schedule-times' },
+        timeInput('start', 'Start time', '09:00'),
+        'to',
+        timeInput('end', 'End time', '17:00')
+      ),
+      checkRow({
+        id: `${id}-block`,
+        title: 'Block sites',
+        checked: Boolean(sched.applyBlock),
+        disabled: locked,
+        onChange: save((checked) => (sched.applyBlock = checked))
+      }),
+      checkRow({
+        id: `${id}-pause`,
+        title: 'Pause every website',
+        checked: Boolean(sched.applyPauseAll),
+        disabled: locked,
+        onChange: save((checked) => (sched.applyPauseAll = checked))
+      })
+    )
+  );
+
+  const note = getScheduleNote(sched);
+  if (note) card.append(el('div', { className: 'schedule-row muted' }, note));
+  return card;
+}
+
+function renderFocusTab() {
+  const locked = Boolean(modes?.sessionLocked);
+
+  els.strictnessOptions.replaceChildren(
+    ...STRICTNESS_LEVELS.map((lvl) =>
+      checkRow({
+        type: 'radio',
+        id: `strictness-${lvl.id}`,
+        name: 'strictness',
+        title: lvl.title,
+        desc: lvl.desc,
+        checked: config.blocking.strictness === lvl.id,
+        disabled: locked,
+        onChange: async () => {
+          config.blocking.strictness = lvl.id;
+          await persistConfig();
+        }
+      })
+    )
+  );
+
+  if (document.activeElement !== els.optMantra) {
+    els.optMantra.value = config.blocking.mantra || '';
+  }
+  if (document.activeElement !== els.optCustomRedirect) {
+    els.optCustomRedirect.value = config.blocking.customRedirectUrl || '';
+  }
+  els.optTheme.value = config.theme;
+
+  els.schedulesList.replaceChildren(...(config.schedules || []).map((sched) => renderSchedule(sched, locked)));
+}
+
+function renderInsightsTab() {
+  const locked = Boolean(modes?.sessionLocked);
+  els.importBtn.disabled = locked;
+  els.resetDefaultsBtn.disabled = locked;
+  els.replayWelcomeBtn.disabled = locked;
+
+  const days = [];
+  const now = new Date();
+  let totalStopped = 0;
+  let totalFocused = 0;
+  let totalContinued = 0;
+  const domainTotals = {};
+
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(now);
+    d.setDate(now.getDate() - i);
+    const key = getTodayKey(d.getTime());
+    const bucket = stats[key] || { resisted: 0, blocked: 0, continued: 0, focusedMinutes: 0, domains: {} };
+    const stopped = (bucket.resisted || 0) + (bucket.blocked || 0);
+    totalStopped += stopped;
+    totalFocused += bucket.focusedMinutes || 0;
+    totalContinued += bucket.continued || 0;
+
+    for (const [dom, counts] of Object.entries(bucket.domains || {})) {
+      if (!domainTotals[dom]) domainTotals[dom] = { stopped: 0, continued: 0 };
+      domainTotals[dom].stopped += (counts.resisted || 0) + (counts.blocked || 0);
+      domainTotals[dom].continued += counts.continued || 0;
+    }
+
+    days.push({
+      label: d.toLocaleDateString(undefined, { weekday: 'short' }),
+      stopped
+    });
+  }
+
+  els.kpiResisted.textContent = String(totalStopped);
+  els.kpiTimeSaved.textContent = `${totalStopped * 4} min`;
+  els.kpiFocused.textContent = `${totalFocused} min`;
+  els.kpiContinued.textContent = String(totalContinued);
+
+  const maxVal = Math.max(1, ...days.map((d) => d.stopped));
+  const chartBody = el('tbody');
+  for (const day of days) {
+    const bar = el('div', { className: 'bar' });
+    bar.style.width = `${(day.stopped / maxVal) * 100}%`;
+    chartBody.append(
+      el('tr', {}, el('th', { scope: 'row' }, day.label), el('td', {}, bar), el('td', {}, String(day.stopped)))
+    );
+  }
+  els.weekChart.replaceChildren(chartBody);
+
+  const sortedDomains = Object.entries(domainTotals)
+    .sort((a, b) => b[1].stopped + b[1].continued - (a[1].stopped + a[1].continued))
+    .slice(0, 8);
+
+  if (sortedDomains.length === 0) {
+    els.topDomainsList.replaceChildren(
+      el('tbody', {}, el('tr', {}, el('td', { className: 'muted' }, 'Nothing yet.')))
+    );
+    return;
+  }
+
+  const head = el(
+    'thead',
+    {},
+    el(
+      'tr',
+      {},
+      el('th', { scope: 'col' }, 'Site'),
+      el('th', { scope: 'col' }, 'Stopped'),
+      el('th', { scope: 'col' }, 'Continued')
+    )
+  );
+  const body = el('tbody');
+  for (const [dom, counts] of sortedDomains) {
+    body.append(
+      el(
+        'tr',
+        {},
+        el('td', { className: 'rule-pattern' }, dom),
+        el('td', {}, String(counts.stopped)),
+        el('td', {}, String(counts.continued))
+      )
+    );
+  }
+  els.topDomainsList.replaceChildren(head, body);
+}
+
+/** Lists are rebuilt on every change, so put keyboard focus back on the same control afterwards. */
+function keepFocus(renderFn) {
+  const id = document.activeElement?.id;
+  renderFn();
+  if (id && document.activeElement?.id !== id) document.getElementById(id)?.focus();
+}
+
+function renderAll() {
+  if (!config) return;
+  applyTheme(config.theme);
+  els.lockedBanner.classList.toggle('hidden', !modes?.sessionLocked);
+  keepFocus(() => {
+    renderCategories();
+    renderSubpaths();
+    renderCustomRules();
+    renderPauseTab();
+    renderFocusTab();
+    renderInsightsTab();
+  });
+}
+
+// Event Wiring
+for (const btn of document.querySelectorAll('.tab')) {
+  btn.addEventListener('click', () => {
+    setActiveTab(btn.dataset.tab);
+    window.location.hash = btn.dataset.tab;
+  });
+}
+
+window.addEventListener('hashchange', () => {
+  const hash = window.location.hash.replace(/^#/, '');
+  if (hash === 'welcome') {
+    showWelcome(true);
+  } else {
+    showWelcome(false);
+    setActiveTab(hash || 'sites');
+    renderAll();
+  }
+});
+
+els.welcomePauseAll.addEventListener('change', () => {
+  if (!welcomeDraft) return;
+  welcomeDraft.pause.pauseAllWebsites = els.welcomePauseAll.checked;
+  if (welcomeDraft.pause.pauseAllWebsites) welcomeDraft.pause.enabled = true;
+});
+
+els.welcomeDuration.addEventListener('change', () => {
+  if (welcomeDraft) welcomeDraft.pause.durationSec = Number(els.welcomeDuration.value);
+});
+
+els.finishWelcomeBtn.addEventListener('click', async () => {
+  if (welcomeDraft) {
+    config = welcomeDraft;
+    welcomeDraft = null;
+  }
+  config.onboarded = true;
+  await persistConfig();
+  showWelcome(false);
+  setActiveTab('sites');
+  window.location.hash = 'sites';
+});
+
+els.skipWelcomeBtn.addEventListener('click', async () => {
+  // Discard draft edits when clicking "Skip to all settings", only mark onboarded if first install
+  welcomeDraft = null;
+  if (!config.onboarded) {
+    config.onboarded = true;
+    await persistConfig();
+  }
+  showWelcome(false);
+  setActiveTab('sites');
+  window.location.hash = 'sites';
+  renderAll();
+});
+
+els.replayWelcomeBtn.addEventListener('click', () => {
+  if (modes?.sessionLocked) {
+    showToast('Not available while a locked timer is running');
+    return;
+  }
+  window.location.hash = 'welcome';
+  showWelcome(true);
+});
+
+els.rulePatternInput.addEventListener('input', () => {
+  els.ruleError.classList.add('hidden');
+});
+
+els.addRuleForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  els.ruleError.classList.add('hidden');
+  const pattern = normalizePattern(els.rulePatternInput.value);
+  if (!pattern) {
+    els.ruleError.textContent = 'Enter a website address, like reddit.com or youtube.com/shorts.';
+    els.ruleError.classList.remove('hidden');
+    return;
+  }
+
+  const action = els.ruleActionSelect.value;
+  config.customRules = (config.customRules || []).filter((r) => r.pattern !== pattern);
+  config.customRules.unshift({
+    id: `rule-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    pattern,
+    action
+  });
+
+  // Ensure the newly added rule is visible if a different filter was active
+  if (ruleFilter !== 'all' && ruleFilter !== action) {
+    ruleFilter = 'all';
+  }
+
+  els.rulePatternInput.value = '';
+  await persistConfig(`Added ${pattern}`);
+});
+
+els.ruleFilterBar.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-filter]');
+  if (!btn) return;
+  ruleFilter = btn.dataset.filter;
+  renderCustomRules();
+});
+
+els.optPauseEnabled.addEventListener('change', async () => {
+  config.pause.enabled = els.optPauseEnabled.checked;
+  await persistConfig();
+});
+
+els.optPauseAll.addEventListener('change', async () => {
+  config.pause.pauseAllWebsites = els.optPauseAll.checked;
+  if (config.pause.pauseAllWebsites) config.pause.enabled = true;
+  await persistConfig();
+});
+
+els.optPauseDuration.addEventListener('change', async () => {
+  config.pause.durationSec = Number(els.optPauseDuration.value);
+  await persistConfig();
+});
+
+els.optDefaultPass.addEventListener('change', async () => {
+  config.pause.defaultPassMinutes = Number(els.optDefaultPass.value);
+  await persistConfig();
+});
+
+els.optEscalating.addEventListener('change', async () => {
+  config.pause.escalatingDelay = els.optEscalating.checked;
+  await persistConfig();
+});
+
+els.optTopBar.addEventListener('change', async () => {
+  config.pause.showTopProgressBar = els.optTopBar.checked;
+  await persistConfig();
+});
+
+els.optSkipAuth.addEventListener('change', async () => {
+  config.pause.skipAuthFlows = els.optSkipAuth.checked;
+  await persistConfig();
+});
+
+els.optSkipSearch.addEventListener('change', async () => {
+  config.pause.skipSearchEngines = els.optSkipSearch.checked;
+  await persistConfig();
+});
+
+els.optSkipLocalhost.addEventListener('change', async () => {
+  config.pause.skipLocalhost = els.optSkipLocalhost.checked;
+  await persistConfig();
+});
+
+els.optMantra.addEventListener('change', async () => {
+  config.blocking.mantra = els.optMantra.value.trim() || 'Stay with what matters right now.';
+  await persistConfig();
+});
+
+els.optCustomRedirect.addEventListener('input', () => {
+  els.redirectError.classList.add('hidden');
+});
+
+els.optCustomRedirect.addEventListener('change', async () => {
+  els.redirectError.classList.add('hidden');
+  let raw = els.optCustomRedirect.value.trim();
+
+  if (!raw) {
+    config.blocking.customRedirectUrl = '';
+    await persistConfig('Saved');
+    return;
+  }
+
+  if (!/^https?:\/\//i.test(raw)) {
+    raw = `https://${raw}`;
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Invalid protocol');
+    }
+    if (!parsed.hostname.includes('.') && parsed.hostname !== 'localhost') {
+      throw new Error('Invalid host');
+    }
+  } catch {
+    els.redirectError.textContent = 'Enter a full web address, like https://example.com.';
+    els.redirectError.classList.remove('hidden');
+    return;
+  }
+
+  // Prevent infinite redirect loops by rejecting URLs currently matched by a block rule
+  const checkEval = evaluateUrl(parsed.href, config, {}, Date.now());
+  if (checkEval.decision === 'block') {
+    els.redirectError.textContent = 'That page is blocked too. Pick one that isn\'t.';
+    els.redirectError.classList.remove('hidden');
+    return;
+  }
+
+  config.blocking.customRedirectUrl = parsed.href;
+  els.optCustomRedirect.value = parsed.href;
+  await persistConfig('Saved');
+});
+
+els.optTheme.addEventListener('change', async () => {
+  config.theme = els.optTheme.value;
+  await persistConfig();
+});
+
+els.addScheduleBtn.addEventListener('click', async () => {
+  config.schedules = config.schedules || [];
+  config.schedules.push({
+    id: `sched-${Date.now()}`,
+    name: 'Schedule',
+    enabled: true,
+    days: [1, 2, 3, 4, 5],
+    start: '09:00',
+    end: '17:00',
+    applyBlock: true,
+    applyPauseAll: false
+  });
+  await persistConfig('Schedule added');
+});
+
+els.exportBtn.addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `still-focus-backup-${getTodayKey()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast('Backup exported');
+});
+
+els.importBtn.addEventListener('click', () => {
+  if (modes?.sessionLocked) {
+    showToast('Not available while a locked timer is running');
+    return;
+  }
+  els.importInput.click();
+});
+
+els.importInput.addEventListener('change', async () => {
+  const file = els.importInput.files?.[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    // Validate that the JSON actually looks like a Still backup before overwriting user settings
+    const looksValid =
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      (typeof parsed.version === 'number' ||
+        typeof parsed.blocking === 'object' ||
+        typeof parsed.pause === 'object' ||
+        typeof parsed.categories === 'object');
+    if (!looksValid) {
+      showToast("That file isn't a Still backup");
+      return;
+    }
+
+    config = mergeConfig(parsed);
+    await persistConfig('Backup imported');
+  } catch {
+    showToast("Couldn't read that file");
+  } finally {
+    els.importInput.value = '';
+  }
+});
+
+els.clearStatsBtn.addEventListener('click', async () => {
+  if (!requireTwoStepConfirm(els.clearStatsBtn, 'clear-stats', 'Clear stats', 'Click again to clear stats')) {
+    return;
+  }
+  await chrome.runtime.sendMessage({ type: 'CLEAR_STATS' });
+  stats = {};
+  renderInsightsTab();
+  showToast('Stats cleared');
+});
+
+els.resetDefaultsBtn.addEventListener('click', async () => {
+  if (modes?.sessionLocked) {
+    showToast('Not available while a locked timer is running');
+    return;
+  }
+  if (!requireTwoStepConfirm(els.resetDefaultsBtn, 'reset-defaults', 'Reset all settings', 'Click again to reset')) {
+    return;
+  }
+  config = createDefaultConfig();
+  config.onboarded = true;
+  await persistConfig('Settings reset');
+});
+
+// Keep Options live-synced when changes happen in Popup or background alarms
+chrome.storage.onChanged.addListener(async (changes, areaName) => {
+  if (areaName === 'local' && (changes.config || changes.stats)) {
+    await refreshStateFromBackground();
+  }
+});
+
+async function init() {
+  const [stateRes, allStats] = await Promise.all([
+    chrome.runtime.sendMessage({ type: 'GET_STATE' }),
+    getStats()
+  ]);
+
+  if (!stateRes?.ok) return;
+  config = stateRes.config;
+  modes = stateRes.modes;
+  stats = allStats;
+
+  const hash = window.location.hash.replace(/^#/, '');
+  if ((hash === 'welcome' || !config.onboarded) && !modes?.sessionLocked) {
+    applyTheme(config.theme);
+    showWelcome(true);
+    return;
+  }
+
+  showWelcome(false);
+  setActiveTab(hash || 'sites');
+  renderAll();
+}
+
+document.addEventListener('DOMContentLoaded', init);

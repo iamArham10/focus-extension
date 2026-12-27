@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Still</title>
+  <link rel="stylesheet" href="../shared/styles/tokens.css">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="header">
+    <img src="../../icons/icon-48.png" alt="" width="20" height="20">
+    <strong>Still</strong>
+    <span id="statusText" class="muted"></span>
+    <button id="openOptionsBtn" type="button" class="btn-link">Settings</button>
+  </header>
+
+  <div id="snoozeBanner" class="notice snooze hidden">
+    <span id="snoozeText"></span>
+    <button id="resumeSnoozeBtn" type="button" class="btn-link">Resume now</button>
+  </div>
+
+  <section>
+    <div id="siteDomain" class="site-domain">Loading…</div>
+    <div id="siteHint" class="hint">Current tab</div>
+    <div id="siteControl" class="btn-group" role="group" aria-label="Rule for current website">
+      <button type="button" class="btn" data-action="allow" aria-pressed="false">Allow</button>
+      <button type="button" class="btn" data-action="pause" aria-pressed="false">Pause</button>
+      <button type="button" class="btn" data-action="block" aria-pressed="false">Block</button>
+    </div>
+  </section>
+
+  <section>
+    <label class="main-check">
+      <input id="blockingToggle" type="checkbox" aria-describedby="blockSubtitle">
+      Block distracting sites
+    </label>
+    <div id="blockSubtitle" class="hint indent"></div>
+
+    <div id="sessionIdleRow" class="indent">
+      <div class="timer-label">Start a focus timer:</div>
+      <div class="timer-buttons">
+        <button type="button" class="btn" data-session-min="25">25 min</button>
+        <button type="button" class="btn" data-session-min="45">45 min</button>
+        <button type="button" class="btn" data-session-min="60">60 min</button>
+        <button type="button" id="customTimerChip" class="btn" aria-expanded="false">Other</button>
+      </div>
+      <form id="customTimerRow" class="custom-timer hidden">
+        <input id="customMinutesInput" type="number" min="1" max="480" value="30" aria-label="Focus timer length in minutes">
+        <span>minutes</span>
+        <button type="submit" class="btn">Start</button>
+        <button type="button" id="cancelCustomBtn" class="btn-link">Cancel</button>
+      </form>
+      <label class="lock-check">
+        <input id="lockSessionCheckbox" type="checkbox">
+        Don't let me stop the timer early
+      </label>
+    </div>
+
+    <div id="sessionActiveRow" class="session-active indent hidden">
+      <strong id="sessionTimerLabel" class="session-timer"></strong>
+      <span id="sessionModeHint" class="muted"></span>
+      <button id="endSessionBtn" type="button" class="btn">End</button>
+    </div>
+  </section>
+
+  <section>
+    <label class="main-check">
+      <input id="pauseToggle" type="checkbox" aria-describedby="pauseSubtitle">
+      Pause before opening sites
+    </label>
+    <div id="pauseSubtitle" class="hint indent"></div>
+    <div id="pauseScopeControl" class="btn-group indent" role="group" aria-label="Which sites to pause">
+      <button type="button" class="btn" data-scope="selected" aria-pressed="false">Selected sites</button>
+      <button type="button" class="btn" data-scope="all" aria-pressed="false">Every site</button>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <span id="todayStats" class="muted"></span>
+    <button id="snoozeBtn" type="button" class="btn-link">Snooze 5 min</button>
+  </footer>
+
+  <!-- Press and hold to confirm -->
+  <div id="frictionOverlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="frictionTitle" aria-describedby="frictionDesc">
+    <div class="dialog">
+      <h2 id="frictionTitle">Are you sure?</h2>
+      <p id="frictionDesc"></p>
+      <button id="frictionHoldBtn" type="button" class="btn hold-btn">
+        <span id="frictionHoldFill" class="hold-fill"></span>
+        <span id="frictionHoldLabel" class="hold-label" aria-live="polite">Hold for 5 seconds</span>
+      </button>
+      <button id="frictionCancelBtn" type="button" class="btn">Cancel</button>
+    </div>
+  </div>
+
+  <!-- Confirm starting a timer that cannot be stopped -->
+  <div id="lockConfirmOverlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="lockConfirmTitle" aria-describedby="lockConfirmDesc">
+    <div class="dialog">
+      <h2 id="lockConfirmTitle">Start a locked timer?</h2>
+      <p id="lockConfirmDesc"></p>
+      <button id="lockConfirmStartBtn" type="button" class="btn btn-primary">Start timer</button>
+      <button id="lockConfirmCancelBtn" type="button" class="btn">Cancel</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
