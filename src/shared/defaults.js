@@ -3,7 +3,7 @@
  * and rotating mindful prompts for Still.
  */
 
-export const CONFIG_VERSION = 1;
+const CONFIG_VERSION = 1;
 
 export const CATEGORY_CATALOG = {
   social: {
@@ -17,6 +17,7 @@ export const CATEGORY_CATALOG = {
       'facebook.com',
       'tiktok.com',
       'reddit.com',
+      'threads.com',
       'threads.net',
       'snapchat.com',
       'pinterest.com',
@@ -82,28 +83,34 @@ export const CATEGORY_CATALOG = {
 };
 
 export const SUBPATH_PRESETS = {
-  youtubeShorts: {
-    id: 'youtubeShorts',
-    label: 'YouTube Shorts',
-    pattern: 'youtube.com/shorts',
-    patterns: ['youtube.com/shorts'],
-    description: 'Blocks the Shorts feed while keeping regular YouTube videos accessible'
-  },
-  instagramReels: {
-    id: 'instagramReels',
-    label: 'Instagram Reels',
-    pattern: 'instagram.com/reels',
-    patterns: ['instagram.com/reels', 'instagram.com/reel'],
-    description: 'Blocks Instagram Reels feed and direct reel links'
-  },
-  facebookReels: {
-    id: 'facebookReels',
-    label: 'Facebook Reels',
-    pattern: 'facebook.com/reel',
-    patterns: ['facebook.com/reel', 'facebook.com/reels'],
-    description: 'Blocks Facebook Reels feed and direct reel links'
-  }
+  youtubeShorts: { label: 'YouTube Shorts', patterns: ['youtube.com/shorts'] },
+  instagramReels: { label: 'Instagram Reels', patterns: ['instagram.com/reels', 'instagram.com/reel'] },
+  facebookReels: { label: 'Facebook Reels', patterns: ['facebook.com/reel', 'facebook.com/reels'] }
 };
+
+/**
+ * The windows behind "Log in with Facebook", X and Reddit buttons on other sites. Blocking the
+ * social network shouldn't lock people out of those. They only ask for permission: no feed.
+ */
+export const SIGN_IN_PAGES = [
+  'facebook.com/dialog/oauth',
+  // Facebook puts its API version in the address
+  ...Array.from({ length: 30 }, (_, i) => `facebook.com/v${i + 15}.0/dialog/oauth`),
+  'x.com/i/oauth2/authorize',
+  'twitter.com/i/oauth2/authorize',
+  'api.x.com/oauth',
+  'api.twitter.com/oauth',
+  'reddit.com/api/v1/authorize'
+];
+
+/** Never covered by "pause every website": a pause screen could interrupt a payment. */
+export const PAYMENT_PAGES = [
+  'checkout.stripe.com',
+  'hooks.stripe.com',
+  'pay.google.com',
+  'paypal.com/checkoutnow',
+  'paypal.com/webapps/hermes'
+];
 
 export const AUTH_HOSTS = [
   'accounts.google.com',
@@ -148,38 +155,102 @@ export const MINDFUL_PROMPTS = [
 export const FRICTION_CONFIRM_PHRASE = 'I choose to pause my focus';
 
 const VALID_THEMES = new Set(['system', 'light', 'dark']);
-const VALID_MODES = new Set(['always', 'session', 'schedule']);
-const VALID_STRICTNESS = new Set(['gentle', 'friction', 'locked']);
+const VALID_STRICTNESS = new Set(['gentle', 'friction', 'locked', 'strict']);
+const VALID_SESSION_MODES = new Set(['normal', 'locked', 'strict']);
 const VALID_PAUSE_STYLES = new Set(['breathing', 'countdown', 'intention']);
 const VALID_RULE_ACTIONS = new Set(['block', 'pause', 'allow']);
 const VALID_CAT_ACTIONS = new Set(['block', 'pause']);
 const VALID_TIME_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
 
-function sanitizePatternString(raw) {
-  if (typeof raw !== 'string') return null;
-  let value = raw.trim();
-  if (!value || value.length > 250 || /\s/.test(value)) return null;
-  // Require printable ASCII for safe DNR regex compilation
-  if (!/^[\x21-\x7e]+$/.test(value)) return null;
-  value = value.replace(/^\*\./, '');
-  const withProto = /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`;
+export const DEFAULT_MESSAGE = 'Stay with what matters right now.';
+export const MAX_CUSTOM_RULES = 500;
+const MAX_SESSION_MINUTES = 480;
+const MIN_PART_MINUTES = 5;
+
+export function createIdleSession() {
+  return {
+    active: false,
+    startedAt: null,
+    endsAt: null,
+    durationMinutes: 0, // Focus time only, breaks are on top
+    parts: 1,
+    breakMinutes: 0,
+    locked: false,
+    strict: false // Paused sites are blocked too, and breaks open nothing
+  };
+}
+
+function clampInt(value, min, max, fallback) {
+  const num = Number(value);
+  if (value === null || !Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(num)));
+}
+
+/** Turns a requested study plan into valid numbers. Shared by the popup and the service worker. */
+export function sanitizeStudyPlan(raw) {
+  const minutes = clampInt(raw?.minutes, 1, MAX_SESSION_MINUTES, 60);
+  const parts = clampInt(raw?.parts, 1, Math.max(1, Math.floor(minutes / MIN_PART_MINUTES)), 1);
+  return {
+    minutes,
+    parts,
+    breakMinutes: clampInt(raw?.breakMinutes, 1, 60, 5),
+    mode: VALID_SESSION_MODES.has(raw?.mode) ? raw.mode : 'normal'
+  };
+}
+
+function sanitizeSession(raw) {
+  const idle = createIdleSession();
+  if (!raw || typeof raw !== 'object') return idle;
+  const strict = Boolean(raw.strict);
+  return {
+    active: Boolean(raw.active),
+    startedAt: typeof raw.startedAt === 'number' ? raw.startedAt : null,
+    endsAt: typeof raw.endsAt === 'number' ? raw.endsAt : null,
+    durationMinutes: Number.isFinite(Number(raw.durationMinutes)) ? Number(raw.durationMinutes) : 0,
+    parts: clampInt(raw.parts, 1, MAX_SESSION_MINUTES, 1),
+    breakMinutes: clampInt(raw.breakMinutes, 0, 60, 0),
+    locked: Boolean(raw.locked) || strict,
+    strict
+  };
+}
+
+/** Decodes escapes that never need escaping, so "/%73horts" can't pass for a different path. */
+export function normalizePath(pathname) {
+  return pathname
+    .replace(/%([2-7][0-9a-f])/gi, (escape, hex) => {
+      const char = String.fromCharCode(parseInt(hex, 16));
+      return /[\w.~-]/.test(char) ? char : escape;
+    })
+    .replace(/\/{2,}/g, '/')
+    .replace(/\/+$/, '')
+    .toLowerCase();
+}
+
+/**
+ * Turns what someone typed into "domain" or "domain/path": no protocol, leading www.
+ * (only on 3+ label hosts), query, hash or trailing slash. Returns null if it isn't a site.
+ */
+export function normalizePattern(rawInput) {
+  if (typeof rawInput !== 'string') return null;
+  const value = rawInput.trim().replace(/^\*\./, '').replace(/\/\*$/, '');
+  if (!value) return null;
+
   let parsed;
   try {
-    parsed = new URL(withProto);
+    parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`);
   } catch {
     return null;
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+
   let host = parsed.hostname.toLowerCase().replace(/\.$/, '');
   if (host.startsWith('www.') && host.split('.').length >= 3) {
     host = host.slice(4);
   }
   if (!host || (!host.includes('.') && host !== 'localhost')) return null;
-  const cleanPath = parsed.pathname.replace(/\/+$/, '');
-  if (cleanPath && cleanPath !== '/') {
-    return `${host}${cleanPath.toLowerCase()}`;
-  }
-  return host;
+  const pattern = `${host}${normalizePath(parsed.pathname)}`;
+  // Chrome's rule filters treat these characters as wildcards
+  return pattern.length > 250 || /[*^|]/.test(pattern) ? null : pattern;
 }
 
 export function createDefaultConfig() {
@@ -189,9 +260,8 @@ export function createDefaultConfig() {
     theme: 'system', // 'system' | 'light' | 'dark'
     blocking: {
       enabled: true,
-      mode: 'always', // 'always' | 'session' | 'schedule'
-      strictness: 'gentle', // 'gentle' | 'friction' | 'locked'
-      mantra: 'Stay with what matters right now.',
+      strictness: 'gentle', // 'gentle' | 'friction' | 'locked' | 'strict'
+      mantra: DEFAULT_MESSAGE,
       customRedirectUrl: ''
     },
     pause: {
@@ -213,31 +283,17 @@ export function createDefaultConfig() {
       news: { enabled: false, action: 'pause', disabledDomains: [] },
       shopping: { enabled: false, action: 'pause', disabledDomains: [] }
     },
-    subpathRules: {
-      youtubeShorts: {
-        enabled: true,
-        action: 'block',
-        pattern: 'youtube.com/shorts',
-        patterns: ['youtube.com/shorts']
-      },
-      instagramReels: {
-        enabled: true,
-        action: 'block',
-        pattern: 'instagram.com/reels',
-        patterns: ['instagram.com/reels', 'instagram.com/reel']
-      },
-      facebookReels: {
-        enabled: true,
-        action: 'block',
-        pattern: 'facebook.com/reel',
-        patterns: ['facebook.com/reel', 'facebook.com/reels']
-      }
-    },
+    subpathRules: Object.fromEntries(
+      Object.entries(SUBPATH_PRESETS).map(([key, { patterns }]) => [
+        key,
+        { enabled: true, action: 'block', patterns: [...patterns] }
+      ])
+    ),
     customRules: [],
     schedules: [
       {
         id: 'work-hours',
-        name: 'Work Hours',
+        name: 'Work hours',
         enabled: false,
         days: [1, 2, 3, 4, 5],
         start: '09:00',
@@ -246,13 +302,8 @@ export function createDefaultConfig() {
         applyPauseAll: false
       }
     ],
-    session: {
-      active: false,
-      startedAt: null,
-      endsAt: null,
-      durationMinutes: 0,
-      locked: false
-    },
+    study: { minutes: 60, parts: 2, breakMinutes: 5, mode: 'normal' }, // Last used, prefilled in the popup
+    session: createIdleSession(),
     snoozeUntil: null
   };
 }
@@ -291,7 +342,6 @@ export function mergeConfig(raw) {
       enabled: typeof incoming?.enabled === 'boolean' ? incoming.enabled : base.subpathRules[key].enabled,
       action: VALID_CAT_ACTIONS.has(incoming?.action) ? incoming.action : base.subpathRules[key].action,
       // Always keep canonical preset patterns so imported/corrupted configs can't inject broken regexes
-      pattern: preset.pattern,
       patterns: [...preset.patterns]
     };
   }
@@ -303,7 +353,7 @@ export function mergeConfig(raw) {
     for (const item of raw.customRules) {
       if (!item || typeof item !== 'object') continue;
       if (!VALID_RULE_ACTIONS.has(item.action)) continue;
-      const pattern = sanitizePatternString(item.pattern);
+      const pattern = normalizePattern(item.pattern);
       if (!pattern || seenPatterns.has(pattern)) continue;
       seenPatterns.add(pattern);
       cleanCustomRules.push({
@@ -314,7 +364,7 @@ export function mergeConfig(raw) {
         pattern,
         action: item.action
       });
-      if (cleanCustomRules.length >= 500) break;
+      if (cleanCustomRules.length >= MAX_CUSTOM_RULES) break;
     }
   }
 
@@ -333,7 +383,7 @@ export function mergeConfig(raw) {
           typeof s.id === 'string' && s.id.trim()
             ? s.id.trim().slice(0, 64)
             : `sched-${cleanSchedules.length + 1}`,
-        name: typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, 60) : 'Focus Schedule',
+        name: typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, 60) : 'Schedule',
         enabled: Boolean(s.enabled),
         days,
         start,
@@ -347,7 +397,6 @@ export function mergeConfig(raw) {
 
   const rawBlocking = raw.blocking && typeof raw.blocking === 'object' ? raw.blocking : {};
   const rawPause = raw.pause && typeof raw.pause === 'object' ? raw.pause : {};
-  const rawSession = raw.session && typeof raw.session === 'object' ? raw.session : {};
 
   const durationSec = Number(rawPause.durationSec);
   const defaultPassMin = Number(rawPause.defaultPassMinutes);
@@ -358,7 +407,6 @@ export function mergeConfig(raw) {
     theme: VALID_THEMES.has(raw.theme) ? raw.theme : base.theme,
     blocking: {
       enabled: typeof rawBlocking.enabled === 'boolean' ? rawBlocking.enabled : base.blocking.enabled,
-      mode: VALID_MODES.has(rawBlocking.mode) ? rawBlocking.mode : base.blocking.mode,
       strictness: VALID_STRICTNESS.has(rawBlocking.strictness)
         ? rawBlocking.strictness
         : base.blocking.strictness,
@@ -407,15 +455,8 @@ export function mergeConfig(raw) {
     subpathRules: mergedSubpaths,
     customRules: cleanCustomRules,
     schedules: Array.isArray(raw.schedules) ? cleanSchedules : base.schedules,
-    session: {
-      active: Boolean(rawSession.active),
-      startedAt: typeof rawSession.startedAt === 'number' ? rawSession.startedAt : null,
-      endsAt: typeof rawSession.endsAt === 'number' ? rawSession.endsAt : null,
-      durationMinutes: Number.isFinite(Number(rawSession.durationMinutes))
-        ? Number(rawSession.durationMinutes)
-        : 0,
-      locked: Boolean(rawSession.locked)
-    },
+    study: raw.study && typeof raw.study === 'object' ? sanitizeStudyPlan(raw.study) : base.study,
+    session: sanitizeSession(raw.session),
     snoozeUntil: typeof raw.snoozeUntil === 'number' ? raw.snoozeUntil : null
   };
 }

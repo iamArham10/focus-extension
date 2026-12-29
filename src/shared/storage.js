@@ -5,7 +5,8 @@
  * All read-modify-write operations are serialized per bucket to prevent lost updates.
  */
 
-import { CATEGORY_CATALOG, createDefaultConfig, mergeConfig } from './defaults.js';
+import { mergeConfig } from './defaults.js';
+import { listPatterns } from './matcher.js';
 
 const CONFIG_KEY = 'config';
 const PAUSE_HINT_KEY = 'pauseHint';
@@ -14,7 +15,7 @@ const SESSION_PASSES_KEY = 'passes';
 const SESSION_TAB_PASSES_KEY = 'tabPasses';
 const SESSION_VISITS_KEY = 'hourlyVisits';
 const SESSION_MUTE_KEY = 'mutedTabs';
-const SESSION_LAST_BLOCKING_KEY = 'lastBlockingActive';
+const SESSION_LAST_MODES_KEY = 'lastModes';
 const MAX_STAT_DAYS = 30;
 
 // In-process serialization queues per logical storage bucket
@@ -50,52 +51,34 @@ export function getTodayKey(nowMs = Date.now()) {
  * Builds a lightweight pre-check hint stored in chrome.storage.local so the
  * content script can skip waking the service worker on clearly unaffected pages.
  */
-export function buildPauseHint(config) {
-  const pauseDomains = new Set();
-  const blockDomains = new Set();
-
-  for (const [catId, catDef] of Object.entries(CATEGORY_CATALOG)) {
-    const catCfg = config.categories?.[catId];
-    if (!catCfg?.enabled) continue;
-    const disabled = new Set((catCfg.disabledDomains || []).map((d) => d.toLowerCase()));
-    for (const d of catDef.domains) {
-      if (disabled.has(d)) continue;
-      if (catCfg.action === 'pause') pauseDomains.add(d);
-      if (catCfg.action === 'block') blockDomains.add(d);
-    }
-  }
-
-  for (const rule of Object.values(config.subpathRules || {})) {
-    if (!rule?.enabled) continue;
-    const pats = Array.isArray(rule.patterns) ? rule.patterns : [rule.pattern];
-    for (const p of pats) {
-      if (!p) continue;
-      const dom = p.split('/')[0];
-      if (rule.action === 'block') blockDomains.add(dom);
-      if (rule.action === 'pause') pauseDomains.add(dom);
-    }
-  }
-
-  for (const rule of config.customRules || []) {
-    if (!rule?.pattern) continue;
-    const dom = rule.pattern.split('/')[0];
-    if (rule.action === 'block') blockDomains.add(dom);
-    if (rule.action === 'pause') pauseDomains.add(dom);
-  }
-
-  const hasSchedulePauseAll = (config.schedules || []).some((s) => s.enabled && s.applyPauseAll);
+function buildPauseHint(config) {
+  const schedules = (config.schedules || []).filter((s) => s.enabled);
+  const schedulePauses = schedules.some((s) => s.applyPauseAll);
+  const neverOpen = config.blocking.strictness === 'strict';
 
   return {
     theme: config.theme,
-    pauseEnabled: Boolean(config.pause?.enabled || hasSchedulePauseAll),
-    pauseAll: Boolean(config.pause?.pauseAllWebsites || hasSchedulePauseAll),
-    snoozeUntil: config.snoozeUntil || null,
-    skipLocalhost: config.pause?.skipLocalhost !== false,
-    skipAuthFlows: config.pause?.skipAuthFlows !== false,
-    skipSearchEngines: config.pause?.skipSearchEngines !== false,
-    pauseDomains: [...pauseDomains],
-    blockDomains: [...blockDomains]
+    blockingEnabled: Boolean(
+      config.blocking.enabled || config.session.active || schedules.some((s) => s.applyBlock)
+    ),
+    // Nothing marked block or pause may show, not even for a moment
+    strict: Boolean(neverOpen || (config.session.active && config.session.strict)),
+    pauseEnabled: Boolean(config.pause.enabled || schedulePauses),
+    pauseAll: Boolean((config.pause.enabled && config.pause.pauseAllWebsites) || schedulePauses),
+    snoozeUntil: neverOpen ? null : config.snoozeUntil || null,
+    pausePatterns: listPatterns(config, 'pause'),
+    blockPatterns: listPatterns(config, 'block')
   };
+}
+
+/** Thrown by an updateConfig mutator to refuse the change. The message is shown to the user. */
+export class RejectedChange extends Error {}
+
+async function writeConfig(config) {
+  await chrome.storage.local.set({
+    [CONFIG_KEY]: config,
+    [PAUSE_HINT_KEY]: buildPauseHint(config)
+  });
 }
 
 export async function getConfig() {
@@ -103,48 +86,28 @@ export async function getConfig() {
   return mergeConfig(result[CONFIG_KEY]);
 }
 
-export async function saveConfig(config) {
-  return runSerialized('config', async () => {
-    const clean = mergeConfig(config);
-    await chrome.storage.local.set({
-      [CONFIG_KEY]: clean,
-      [PAUSE_HINT_KEY]: buildPauseHint(clean)
-    });
-    return clean;
-  });
-}
-
 export async function initializeConfigIfMissing() {
   return runSerialized('config', async () => {
     const result = await chrome.storage.local.get(CONFIG_KEY);
-    if (!result[CONFIG_KEY]) {
-      const initial = createDefaultConfig();
-      await chrome.storage.local.set({
-        [CONFIG_KEY]: initial,
-        [PAUSE_HINT_KEY]: buildPauseHint(initial)
-      });
-      return { config: initial, isFreshInstall: true };
-    }
-    const merged = mergeConfig(result[CONFIG_KEY]);
-    await chrome.storage.local.set({
-      [CONFIG_KEY]: merged,
-      [PAUSE_HINT_KEY]: buildPauseHint(merged)
-    });
-    return { config: merged, isFreshInstall: false };
+    const config = mergeConfig(result[CONFIG_KEY]);
+    await writeConfig(config);
+    return { config, isFreshInstall: !result[CONFIG_KEY] };
   });
 }
 
+/**
+ * Reads, changes and saves the config as one step. Checks that decide whether a change is allowed
+ * belong inside the mutator: outside it, another change can land between the check and the save.
+ */
 export async function updateConfig(mutator) {
   return runSerialized('config', async () => {
     const result = await chrome.storage.local.get(CONFIG_KEY);
     const current = mergeConfig(result[CONFIG_KEY]);
-    const updated = mutator(structuredClone(current)) || current;
-    const clean = mergeConfig(updated);
-    await chrome.storage.local.set({
-      [CONFIG_KEY]: clean,
-      [PAUSE_HINT_KEY]: buildPauseHint(clean)
-    });
-    return clean;
+    const updated = mergeConfig(mutator(structuredClone(current)));
+    if (JSON.stringify(updated) !== JSON.stringify(current)) {
+      await writeConfig(updated);
+    }
+    return updated;
   });
 }
 
@@ -181,7 +144,6 @@ export async function grantDomainPass(
   domainKey,
   durationMs,
   passType = 'pause',
-  intention = '',
   nowMs = Date.now()
 ) {
   return runSerialized('session', async () => {
@@ -191,7 +153,6 @@ export async function grantDomainPass(
       expiresAt,
       durationMs,
       passType,
-      intention: String(intention || '').slice(0, 140),
       grantedAt: nowMs
     };
     await chrome.storage.session.set({ [SESSION_PASSES_KEY]: state.passes });
@@ -249,9 +210,7 @@ export async function setSavedTabMuteState(tabId, prevMuted) {
   return runSerialized('session', async () => {
     const data = await chrome.storage.session.get(SESSION_MUTE_KEY);
     const map = data[SESSION_MUTE_KEY] || {};
-    if (prevMuted === null) {
-      delete map[String(tabId)];
-    } else if (!(String(tabId) in map)) {
+    if (!(String(tabId) in map)) {
       map[String(tabId)] = Boolean(prevMuted);
     }
     await chrome.storage.session.set({ [SESSION_MUTE_KEY]: map });
@@ -272,13 +231,14 @@ export async function popSavedTabMuteState(tabId) {
   });
 }
 
-export async function getLastBlockingActive() {
-  const data = await chrome.storage.session.get(SESSION_LAST_BLOCKING_KEY);
-  return Boolean(data[SESSION_LAST_BLOCKING_KEY]);
+/** What was last applied to open tabs, to notice when a schedule or break changes it. */
+export async function getLastModes() {
+  const data = await chrome.storage.session.get(SESSION_LAST_MODES_KEY);
+  return data[SESSION_LAST_MODES_KEY] || { blockingActive: false, pauseAllActive: false };
 }
 
-export async function setLastBlockingActive(active) {
-  await chrome.storage.session.set({ [SESSION_LAST_BLOCKING_KEY]: Boolean(active) });
+export async function setLastModes({ blockingActive, pauseAllActive }) {
+  await chrome.storage.session.set({ [SESSION_LAST_MODES_KEY]: { blockingActive, pauseAllActive } });
 }
 
 export async function getStats() {
@@ -314,10 +274,11 @@ export async function recordStatEvent(eventType, domain = '', amount = 1, nowMs 
       bucket.domains[domain][eventType] += amount;
     }
 
-    const keys = Object.keys(stats).sort();
-    while (keys.length > MAX_STAT_DAYS) {
-      const oldest = keys.shift();
-      delete stats[oldest];
+    const oldestKept = new Date(nowMs);
+    oldestKept.setDate(oldestKept.getDate() - (MAX_STAT_DAYS - 1));
+    const oldestKey = getTodayKey(oldestKept.getTime());
+    for (const day of Object.keys(stats)) {
+      if (day < oldestKey) delete stats[day];
     }
 
     await chrome.storage.local.set({ [STATS_KEY]: stats });

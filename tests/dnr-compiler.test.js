@@ -6,6 +6,7 @@ import {
   compileSessionPassRules,
   patternToRegexFilter
 } from '../src/shared/dnr-compiler.js';
+import { evaluateUrl } from '../src/shared/matcher.js';
 
 const BLOCKED_BASE = 'chrome-extension://abcdefghijklmnop/src/blocked/blocked.html';
 
@@ -59,7 +60,7 @@ test('compileDynamicRules aligns exact priority ladder with matcher.js', () => {
       r.condition.regexFilter?.includes('/shorts')
   );
   const ytShortsPathAllow = rules.find(
-    (r) => r.action.type === 'allow' && r.condition.urlFilter === '||youtube.com/shorts/ok'
+    (r) => r.action.type === 'allow' && r.condition.urlFilter === '||youtube.com/shorts/ok^'
   );
   const redditPause = rules.find((r) => r.action.type === 'allow' && r.condition.urlFilter === '||reddit.com^');
   const oldRedditBlock = rules.find(
@@ -72,7 +73,7 @@ test('compileDynamicRules aligns exact priority ladder with matcher.js', () => {
       r.condition.regexFilter?.includes('/r(')
   );
   const rProgPause = rules.find(
-    (r) => r.action.type === 'allow' && r.condition.urlFilter === '||reddit.com/r/programming'
+    (r) => r.action.type === 'allow' && r.condition.urlFilter === '||reddit.com/r/programming^'
   );
 
   assert.ok(ytDomainAllow && ytShortsBlock && ytShortsPathAllow);
@@ -101,6 +102,92 @@ test('compileSessionPassRules respects locked sessions, stays below subpath bloc
   assert.equal(rules[0].action.type, 'allow');
   assert.equal(rules[0].condition.urlFilter, '||x.com^');
 
-  // Suppressed completely while Locked Focus Session is active
+  // Suppressed completely while a locked session is running
   assert.deepEqual(compileSessionPassRules(passes, now, true), []);
+});
+
+test('strict sessions block paused sites, in both the rules and the matcher', () => {
+  const now = Date.now();
+  const cfg = createDefaultConfig(); // Video is set to pause
+  cfg.pause.enabled = false;
+  cfg.customRules = [{ id: 'p', pattern: 'example.com', action: 'pause' }];
+  cfg.session = { active: true, startedAt: now, endsAt: now + 60_000, parts: 1, breakMinutes: 0, locked: true, strict: true };
+
+  const blocks = (url) => {
+    const hits = compileDynamicRules(cfg, BLOCKED_BASE, now).filter(({ condition: c }) =>
+      c.regexFilter ? new RegExp(c.regexFilter, 'i').test(url) : new URL(url).hostname.endsWith(c.urlFilter.slice(2, -1))
+    );
+    return hits.sort((a, b) => b.priority - a.priority)[0]?.action.type === 'redirect';
+  };
+  const passes = { 'youtube.com': { passType: 'pause', expiresAt: now + 60_000 } };
+
+  for (const url of ['https://www.youtube.com/watch?v=1', 'https://example.com/', 'https://reddit.com/']) {
+    assert.equal(blocks(url), true, url);
+    assert.equal(evaluateUrl(url, cfg, { passes }, now).decision, 'block', url);
+  }
+
+  // Google sign-in goes through this host
+  assert.equal(blocks('https://accounts.youtube.com/accounts/SetSID'), false);
+  assert.equal(evaluateUrl('https://accounts.youtube.com/accounts/SetSID', cfg, {}, now).decision, 'allow');
+
+  cfg.session.strict = false;
+  assert.equal(blocks('https://www.youtube.com/watch?v=1'), false);
+});
+
+test('a regex Chrome cannot take is replaced by a plain filter for the same site', () => {
+  const cfg = createDefaultConfig();
+  cfg.customRules = [{ id: 'l1', pattern: 'long.com/some/page', action: 'block' }];
+  const isLong = (r) => /long\\?\.com/.test(r.condition.regexFilter || r.condition.urlFilter || '');
+
+  const [normal] = compileDynamicRules(cfg, BLOCKED_BASE).filter(isLong);
+  const [fallback] = compileDynamicRules(
+    cfg,
+    BLOCKED_BASE,
+    Date.now(),
+    new Set([normal.condition.regexFilter])
+  ).filter(isLong);
+
+  assert.equal(fallback.condition.urlFilter, '||long.com/some/page^');
+  assert.equal(fallback.condition.regexFilter, undefined);
+  assert.equal(fallback.action.redirect.url, BLOCKED_BASE);
+  assert.equal(fallback.priority, normal.priority);
+});
+
+test('sign-in windows of blocked networks open, except in strict sessions and with "Never open"', () => {
+  const now = Date.now();
+  const urls = [
+    'https://www.facebook.com/v19.0/dialog/oauth?client_id=1',
+    'https://x.com/i/oauth2/authorize?client_id=1',
+    'https://www.reddit.com/api/v1/authorize?client_id=1'
+  ];
+  const decisions = (cfg) => urls.map((url) => evaluateUrl(url, cfg, {}, now).decision);
+  const allows = (cfg) =>
+    compileDynamicRules(cfg, BLOCKED_BASE, now).some(
+      (r) => r.action.type === 'allow' && r.condition.urlFilter === '||x.com/i/oauth2/authorize^'
+    );
+
+  const cfg = createDefaultConfig();
+  assert.deepEqual(decisions(cfg), ['allow', 'allow', 'allow']);
+  assert.equal(allows(cfg), true);
+  assert.equal(evaluateUrl('https://www.facebook.com/', cfg, {}, now).decision, 'block');
+  assert.equal(evaluateUrl('https://x.com/i/oauth2', cfg, {}, now).decision, 'block');
+
+  const neverOpen = createDefaultConfig();
+  neverOpen.blocking.strictness = 'strict';
+  const strict = createDefaultConfig();
+  strict.session = { active: true, startedAt: now, endsAt: now + 3_600_000, parts: 1, breakMinutes: 0, locked: true, strict: true };
+  for (const config of [neverOpen, strict]) {
+    assert.deepEqual(decisions(config), ['block', 'block', 'block']);
+    assert.equal(allows(config), false);
+  }
+});
+
+test('"pause every website" leaves payment pages alone', () => {
+  const cfg = createDefaultConfig();
+  cfg.pause.pauseAllWebsites = true;
+  const decide = (url) => evaluateUrl(url, cfg, {}, Date.now()).decision;
+  assert.equal(decide('https://checkout.stripe.com/c/pay/x'), 'allow');
+  assert.equal(decide('https://www.paypal.com/checkoutnow?token=1'), 'allow');
+  assert.equal(decide('https://www.paypal.com/'), 'pause');
+  assert.equal(decide('https://example.com/'), 'pause');
 });

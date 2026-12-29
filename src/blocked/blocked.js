@@ -2,17 +2,24 @@
  * Still — Blocked page
  */
 
-import { FRICTION_CONFIRM_PHRASE } from '../shared/defaults.js';
+import { DEFAULT_MESSAGE, FRICTION_CONFIRM_PHRASE } from '../shared/defaults.js';
+import { drawSessionDial } from '../shared/dial.js';
 import { evaluateUrl, getDomainPassKey } from '../shared/matcher.js';
+import { applyTheme, formatCountdown } from '../shared/ui.js';
 
 const BACK_BOUNCE_KEY = 'still_back_bounce';
-const RECORDED_BLOCK_KEY = 'still_recorded_block_url';
+const RELOAD_ON = ['session', 'snoozeUntil', 'blocking', 'categories', 'subpathRules', 'customRules', 'theme'];
 
 const els = {
   domainName: document.getElementById('domainName'),
   reasonText: document.getElementById('reasonText'),
+  statusWord: document.getElementById('statusWord'),
+  openSiteBtn: document.getElementById('openSiteBtn'),
   messageText: document.getElementById('messageText'),
-  sessionText: document.getElementById('sessionText'),
+  sessionPanel: document.getElementById('sessionPanel'),
+  dialSvg: document.getElementById('dialSvg'),
+  sessionName: document.getElementById('sessionName'),
+  sessionTimer: document.getElementById('sessionTimer'),
   closeTabBtn: document.getElementById('closeTabBtn'),
   goBackBtn: document.getElementById('goBackBtn'),
   statsLine: document.getElementById('statsLine'),
@@ -53,21 +60,6 @@ function extractSafeTargetUrl() {
   }
 }
 
-function formatCountdown(ms) {
-  const totalSec = Math.max(0, Math.ceil(ms / 1000));
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
-
-function applyTheme(theme) {
-  if (theme === 'dark' || theme === 'light') {
-    document.documentElement.setAttribute('data-theme', theme);
-  } else {
-    document.documentElement.removeAttribute('data-theme');
-  }
-}
-
 function wireCoreActions() {
   els.closeTabBtn.addEventListener('click', async () => {
     try {
@@ -85,7 +77,7 @@ function wireCoreActions() {
     }
   });
 
-  // Only intercept Escape (always) or Enter when focus is neutral or on closeTabBtn
+  // Only intercept Escape (always) or Enter on closeTabBtn or in the phrase box
   window.addEventListener('keydown', (e) => {
     if (e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
 
@@ -104,7 +96,7 @@ function wireCoreActions() {
         }
         return;
       }
-      if (!active || active === document.body || active === els.closeTabBtn) {
+      if (active === els.closeTabBtn) {
         e.preventDefault();
         els.closeTabBtn.click();
       }
@@ -118,12 +110,7 @@ function wireCoreActions() {
 }
 
 function configureGoBackButton() {
-  const canGoBack =
-    typeof window.navigation?.canGoBack === 'boolean'
-      ? window.navigation.canGoBack
-      : window.history.length > 1;
-
-  if (!canGoBack) return;
+  if (window.history.length <= 1) return;
 
   // Detect back-bounce loops (if we just went back and immediately landed on blocked.html again)
   let nextStep = 1;
@@ -171,6 +158,7 @@ async function init() {
 
   wireCoreActions();
   configureGoBackButton();
+  watchForChanges();
 
   const targetUrl = extractSafeTargetUrl();
   const domain = targetUrl ? targetUrl.hostname.replace(/^www\./, '') : 'This site';
@@ -227,27 +215,27 @@ async function init() {
   const displayLabel = pathPart && pathPart.length <= 28 ? `${domain}${pathPart}` : domain;
   els.domainName.textContent = displayLabel;
   els.domainName.title = targetUrl ? targetUrl.href : domain;
-  els.reasonText.textContent = siteState?.label ? `Blocked by Still: ${siteState.label}` : 'Blocked by Still';
-  els.messageText.textContent = config.blocking.mantra || 'Stay with what matters right now.';
+  els.reasonText.textContent = siteState?.label || '';
+  els.messageText.textContent = config.blocking.mantra || DEFAULT_MESSAGE;
 
   const resistedTotal = (todayStats.resisted || 0) + (todayStats.blocked || 0) + (incrementedNow ? 1 : 0);
   els.statsLine.textContent = `${resistedTotal} visit${resistedTotal === 1 ? '' : 's'} stopped today`;
 
-  // Active Focus Session ticker
-  if (modes.activeSession && config.session.endsAt) {
-    els.sessionText.classList.remove('hidden');
+  // Study session countdown
+  if (modes.activeSession) {
+    const { onBreak, part, parts, phaseEndsAt } = modes.phase;
+    const name = onBreak ? 'Break' : parts > 1 ? `Focus ${part} of ${parts}` : 'Focus';
+    els.sessionPanel.classList.remove('hidden');
+    els.sessionName.textContent = name;
     const updateTimer = () => {
-      const left = config.session.endsAt - Date.now();
-      if (left <= 0) {
-        if (sessionTickerId) {
-          clearInterval(sessionTickerId);
-          sessionTickerId = null;
-        }
-        els.sessionText.textContent = 'The focus timer has ended.';
-        els.lockedNotice.classList.add('hidden');
-        return;
-      }
-      els.sessionText.textContent = `Focus timer: ${formatCountdown(left)} left`;
+      const left = phaseEndsAt - Date.now();
+      els.sessionTimer.textContent = formatCountdown(left);
+      drawSessionDial(els.dialSvg, config.session);
+      if (left > 0 || !sessionTickerId) return;
+      clearInterval(sessionTickerId);
+      sessionTickerId = null;
+      // Show the next phase, once the service worker has had a moment to switch rules
+      setTimeout(() => window.location.reload(), 1500);
     };
     updateTimer();
     sessionTickerId = setInterval(updateTimer, 1000);
@@ -256,8 +244,20 @@ async function init() {
   // Emergency Pass controls (uses authoritative siteState.isSubpath, never fragile string heuristics)
   const isSubpathBlock = Boolean(siteState?.isSubpath);
 
-  if (modes.sessionLocked) {
-    els.lockedNotice.classList.remove('hidden');
+  if (targetUrl && !isActuallyBlocked) {
+    // A break started, or the rule was changed while this page was open
+    els.statusWord.textContent = modes.onBreak ? 'is open for your break' : "isn't blocked right now";
+    els.messageText.classList.add('hidden');
+    els.reasonText.classList.add('hidden');
+    els.openSiteBtn.classList.remove('hidden');
+    els.closeTabBtn.classList.remove('btn-primary');
+    els.openSiteBtn.addEventListener('click', () => window.location.replace(targetUrl.href));
+  } else if (modes.passesDisabled) {
+    els.lockedNotice.textContent = !modes.activeSession
+      ? 'You set blocked sites to never open.'
+      : modes.sessionStrict || modes.neverOpen
+        ? "This site won't open until the session ends."
+        : 'This site stays blocked until the next break or the end of the session.';
   } else if (isActuallyBlocked && !isSubpathBlock) {
     els.emergencySection.classList.remove('hidden');
     setupEmergencyPass(config.blocking.strictness, domainKey, targetUrl.href);
@@ -266,23 +266,32 @@ async function init() {
   els.closeTabBtn.focus();
 }
 
+/** Counts a visit, unless this is the same visit reloaded or reached with Back or Forward. */
 async function recordBlockedOnce(fullTargetUrl) {
+  const type = performance.getEntriesByType('navigation')[0]?.type;
+  if (type === 'reload' || type === 'back_forward') return false;
   try {
-    if (sessionStorage.getItem(RECORDED_BLOCK_KEY) === fullTargetUrl) {
-      return false;
-    }
-    const res = await chrome.runtime.sendMessage({
-      type: 'RECORD_BLOCKED',
-      targetUrl: fullTargetUrl
-    });
-    if (res?.ok) {
-      sessionStorage.setItem(RECORDED_BLOCK_KEY, fullTargetUrl);
-      return true;
-    }
+    const res = await chrome.runtime.sendMessage({ type: 'RECORD_BLOCKED', targetUrl: fullTargetUrl });
+    return Boolean(res?.ok);
   } catch {
-    // Ignore
+    return false;
   }
-  return false;
+}
+
+/** Reloads when a change elsewhere, such as ending the session, makes this page out of date. */
+function watchForChanges() {
+  let reloadTimer = null;
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== 'local' || !changes.config) return;
+    const { oldValue, newValue } = changes.config;
+    const changed = RELOAD_ON.some(
+      (key) => JSON.stringify(oldValue?.[key]) !== JSON.stringify(newValue?.[key])
+    );
+    // Don't throw away a half-typed phrase
+    if (!changed || !els.passDrawer.classList.contains('hidden')) return;
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => window.location.reload(), 400);
+  });
 }
 
 function setupEmergencyPass(strictness, domainKey, fullUrl) {
@@ -316,6 +325,7 @@ function setupEmergencyPass(strictness, domainKey, fullUrl) {
       }
     }
 
+    if (!requiresPhrase) els.passHint.textContent = '';
     els.confirmPassBtn.disabled = false;
     els.confirmPassBtn.textContent = `Open ${domainKey} for 5 minutes`;
   }
@@ -330,7 +340,7 @@ function setupEmergencyPass(strictness, domainKey, fullUrl) {
       els.phraseInput.focus();
     } else {
       els.passHint.textContent = 'You can open it in 5 seconds.';
-      els.confirmPassBtn.focus();
+      els.passHint.focus(); // The button can't take focus until the wait is over
     }
 
     if (!countdownStarted) {

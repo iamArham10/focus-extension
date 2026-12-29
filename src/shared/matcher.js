@@ -15,44 +15,15 @@ import {
   AUTH_HOSTS,
   AUTH_PATH_REGEX,
   CATEGORY_CATALOG,
+  PAYMENT_PAGES,
+  SIGN_IN_PAGES,
+  normalizePath,
+  normalizePattern,
   SEARCH_ENGINE_HOSTS
 } from './defaults.js';
 import { getEffectiveModes } from './schedule.js';
 
-/**
- * Strips protocol, leading www. (only on 3+ label hosts), query string, hash,
- * trailing FQDN dot, and trailing slash. Returns normalized "domain" or "domain/path", or null.
- */
-export function normalizePattern(rawInput) {
-  if (typeof rawInput !== 'string') return null;
-  let value = rawInput.trim();
-  if (!value || value.length > 250 || /\s/.test(value)) return null;
-  if (!/^[\x21-\x7e]+$/.test(value)) return null;
-
-  value = value.replace(/^\*\./, '');
-
-  const withProto = /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`;
-  let parsed;
-  try {
-    parsed = new URL(withProto);
-  } catch {
-    return null;
-  }
-
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-
-  let host = parsed.hostname.toLowerCase().replace(/\.$/, '');
-  if (host.startsWith('www.') && host.split('.').length >= 3) {
-    host = host.slice(4);
-  }
-  if (!host || (!host.includes('.') && host !== 'localhost')) return null;
-
-  const cleanPath = parsed.pathname.replace(/\/+$/, '');
-  if (cleanPath && cleanPath !== '/') {
-    return `${host}${cleanPath.toLowerCase()}`;
-  }
-  return host;
-}
+export { normalizePattern };
 
 /**
  * Parses an actual browser URL into host + normalized path.
@@ -70,7 +41,7 @@ export function parseTargetUrl(urlString) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
 
   const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
-  const path = parsed.pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  const path = normalizePath(parsed.pathname) || '/';
   return {
     url: parsed,
     host,
@@ -151,6 +122,12 @@ function isAuthFlowUrl(parsedUrl) {
     return true;
   }
 
+  const isPayment = PAYMENT_PAGES.some((pattern) => {
+    const [domain, ...rest] = pattern.split('/');
+    return domainMatches(host, domain) && (rest.length === 0 || path.startsWith(`/${rest.join('/')}`));
+  });
+  if (isPayment) return true;
+
   if (AUTH_HOST_PREFIXES.some((prefix) => host.startsWith(prefix))) {
     return true;
   }
@@ -221,11 +198,65 @@ export function computeWaitSeconds(baseDurationSec, visitsInLastHour = 0, escala
   return Math.min(maxCap, base + visitsInLastHour * 3);
 }
 
-function getSubpathPatterns(rule) {
-  if (Array.isArray(rule?.patterns) && rule.patterns.length > 0) {
-    return rule.patterns;
+/**
+ * The config a strict session runs on: everything set to pause is blocked instead,
+ * even if pause is switched off, so there is no softer rule to slip through.
+ */
+export function withPausedAsBlocked(config) {
+  const harden = (rule) => (rule?.action === 'pause' ? { ...rule, action: 'block' } : rule);
+  const hardenAll = (rules) =>
+    Object.fromEntries(Object.entries(rules || {}).map(([key, rule]) => [key, harden(rule)]));
+
+  const customRules = (config?.customRules || []).map(harden);
+  // Google sign-in redirects through this host, so blocking YouTube must not block it.
+  if (!customRules.some((r) => r?.pattern === 'accounts.youtube.com')) {
+    customRules.push({ id: 'google-sign-in', pattern: 'accounts.youtube.com', action: 'allow' });
   }
-  return rule?.pattern ? [rule.pattern] : [];
+
+  return {
+    ...config,
+    categories: hardenAll(config?.categories),
+    subpathRules: hardenAll(config?.subpathRules),
+    customRules
+  };
+}
+
+/** Every enabled pattern with this action, from categories, short video feeds and custom rules. */
+export function listPatterns(config, action) {
+  const patterns = new Set();
+  for (const [catId, catDef] of Object.entries(CATEGORY_CATALOG)) {
+    const category = config.categories?.[catId];
+    if (!category?.enabled || category.action !== action) continue;
+    for (const domain of catDef.domains) {
+      if (!category.disabledDomains.includes(domain)) patterns.add(domain);
+    }
+  }
+  for (const rule of Object.values(config.subpathRules || {})) {
+    if (rule.enabled && rule.action === action) rule.patterns.forEach((p) => patterns.add(p));
+  }
+  for (const rule of config.customRules || []) {
+    if (rule.action === action) patterns.add(rule.pattern);
+  }
+  return [...patterns];
+}
+
+/** Whether a rule for this pattern shares a domain with something that is blocked. */
+export function overlapsBlockedSite(pattern, config, { includePaths }) {
+  const domain = pattern.split('/')[0];
+  return listPatterns(config, 'block').some((blocked) => {
+    if (blocked.includes('/') && !includePaths) return false;
+    const blockedDomain = blocked.split('/')[0];
+    return domainMatches(blockedDomain, domain) || domainMatches(domain, blockedDomain);
+  });
+}
+
+/** The rules that apply right now. */
+export function getActiveRules(config, modes) {
+  if (modes.blockPaused) return withPausedAsBlocked(config);
+  if (modes.neverOpen) return config;
+  // Last, so a rule someone added for the same address wins
+  const signIn = SIGN_IN_PAGES.map((pattern) => ({ id: `sign-in-${pattern}`, pattern, action: 'allow' }));
+  return { ...config, customRules: [...(config.customRules || []), ...signIn] };
 }
 
 /**
@@ -259,7 +290,7 @@ export function findMatchedRule(parsedUrl, config) {
   const pathCandidates = [];
   for (const [key, rule] of Object.entries(config?.subpathRules || {})) {
     if (!rule?.enabled) continue;
-    for (const pat of getSubpathPatterns(rule)) {
+    for (const pat of rule.patterns) {
       if (patternMatches(parsedUrl, pat)) {
         pathCandidates.push({
           action: rule.action || 'block',
@@ -385,7 +416,7 @@ export function evaluateUrl(urlString, config, sessionState = {}, nowMs = Date.n
     };
   }
 
-  const matched = findMatchedRule(parsed, config);
+  const matched = findMatchedRule(parsed, getActiveRules(config, modes));
   const passes = sessionState?.passes || {};
   const activePass = passes[parsed.domainKey];
   const hasValidPass = Boolean(activePass && activePass.expiresAt > nowMs);
@@ -407,9 +438,9 @@ export function evaluateUrl(urlString, config, sessionState = {}, nowMs = Date.n
   // Hard Block check
   if (matched?.action === 'block' && modes.blockingActive) {
     const isSubpathRule = Boolean(matched.isSubpath);
-    // Locked sessions NEVER honor emergency block passes, and domain passes never bypass subpath blocks
+    // Locked sessions and "Never open" NEVER honor emergency block passes, and domain passes never bypass subpath blocks
     const hasBlockPass =
-      !modes.sessionLocked && hasValidPass && activePass.passType === 'block' && !isSubpathRule;
+      !modes.passesDisabled && hasValidPass && activePass.passType === 'block' && !isSubpathRule;
     if (hasBlockPass) {
       return {
         decision: 'allow',
@@ -517,7 +548,7 @@ export function getSiteRuleState(urlString, config, modesArg = null, nowMs = Dat
   }
 
   const modes = modesArg || getEffectiveModes(config, nowMs);
-  const matched = findMatchedRule(parsed, config);
+  const matched = findMatchedRule(parsed, getActiveRules(config, modes));
   const isExplicitCustomPause = Boolean(matched?.action === 'pause' && matched?.source === 'custom');
   const safeListed = isSafeListedUrl(parsed, config?.pause, { isExplicitCustomPause });
 
@@ -554,13 +585,14 @@ export function getSiteRuleState(urlString, config, modesArg = null, nowMs = Dat
     };
   }
 
+  // Say why the rule isn't in force, if it isn't
   let label = matched.label;
   if (modes.snoozed) {
-    label = `${matched.label} (snoozed)`;
+    label = 'Snoozed';
   } else if (matched.action === 'block' && !modes.blockingActive) {
-    label = `${matched.label} (blocking is off)`;
+    label = modes.breakOpensSites ? 'Open on this break' : 'Blocking is off';
   } else if (matched.action === 'pause' && !modes.pauseActive) {
-    label = `${matched.label} (pause is off)`;
+    label = 'Pause is off';
   } else if (matched.action === 'pause' && safeListed) {
     label = 'Never paused';
   }

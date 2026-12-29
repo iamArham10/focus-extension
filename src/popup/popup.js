@@ -2,36 +2,61 @@
  * Still — Toolbar Popup Controller
  */
 
+import { sanitizeStudyPlan } from '../shared/defaults.js';
+import { drawDial, drawSessionDial } from '../shared/dial.js';
+import { computeSessionEnd } from '../shared/schedule.js';
+import { applyTheme, formatCountdown } from '../shared/ui.js';
+
+const PRESET_MINUTES = [30, 60, 120];
+const BREAK_MINUTES = [5, 10, 15, 20, 30];
+const MIN_OFFERED_PART = 10;
+
+/** What the chosen mode means for this plan. */
+function describeMode({ mode, parts }) {
+  const ending = mode === 'normal' ? 'You can stop any time.' : "You can't stop early.";
+  if (mode === 'strict') {
+    return `Blocked and paused sites won't open at all${parts > 1 ? ', not even on breaks' : ''}. ${ending}`;
+  }
+  if (state.modes.neverOpen) return `Blocked sites never open, as chosen in Settings. ${ending}`;
+  return `${parts > 1 ? 'Blocked sites open on breaks.' : 'Blocked sites stay blocked.'} ${ending}`;
+}
+
 let state = null;
-let initializedLockPref = false;
-let lockNextSession = false;
+let plan = null; // The study session being set up
+let customLength = false;
 let timerInterval = null;
 let toastTimer = null;
 
 const els = {
-  statusText: document.getElementById('statusText'),
   openOptionsBtn: document.getElementById('openOptionsBtn'),
-  snoozeBanner: document.getElementById('snoozeBanner'),
-  snoozeText: document.getElementById('snoozeText'),
   resumeSnoozeBtn: document.getElementById('resumeSnoozeBtn'),
   siteDomain: document.getElementById('siteDomain'),
   siteHint: document.getElementById('siteHint'),
   siteControl: document.getElementById('siteControl'),
   blockingToggle: document.getElementById('blockingToggle'),
   blockSubtitle: document.getElementById('blockSubtitle'),
-  sessionIdleRow: document.getElementById('sessionIdleRow'),
-  sessionActiveRow: document.getElementById('sessionActiveRow'),
-  sessionTimerLabel: document.getElementById('sessionTimerLabel'),
-  sessionModeHint: document.getElementById('sessionModeHint'),
-  endSessionBtn: document.getElementById('endSessionBtn'),
-  customTimerChip: document.getElementById('customTimerChip'),
-  customTimerRow: document.getElementById('customTimerRow'),
+  studyForm: document.getElementById('studyForm'),
+  lengthControl: document.getElementById('lengthControl'),
+  customMinutesField: document.getElementById('customMinutesField'),
   customMinutesInput: document.getElementById('customMinutesInput'),
-  cancelCustomBtn: document.getElementById('cancelCustomBtn'),
-  lockSessionCheckbox: document.getElementById('lockSessionCheckbox'),
+  splitField: document.getElementById('splitField'),
+  partsSelect: document.getElementById('partsSelect'),
+  breakField: document.getElementById('breakField'),
+  splitWord: document.getElementById('splitWord'),
+  breakSelect: document.getElementById('breakSelect'),
+  modeControl: document.getElementById('modeControl'),
+  modeHint: document.getElementById('modeHint'),
+  dial: document.getElementById('dial'),
+  dialSvg: document.getElementById('dialSvg'),
+  dialNote: document.getElementById('dialNote'),
+  sessionCard: document.getElementById('sessionCard'),
+  sessionPhase: document.getElementById('sessionPhase'),
+  sessionTimer: document.getElementById('sessionTimer'),
+  sessionNext: document.getElementById('sessionNext'),
+  endSessionBtn: document.getElementById('endSessionBtn'),
   pauseToggle: document.getElementById('pauseToggle'),
   pauseSubtitle: document.getElementById('pauseSubtitle'),
-  pauseScopeControl: document.getElementById('pauseScopeControl'),
+  pauseScopeSelect: document.getElementById('pauseScopeSelect'),
   todayStats: document.getElementById('todayStats'),
   snoozeBtn: document.getElementById('snoozeBtn'),
   frictionOverlay: document.getElementById('frictionOverlay'),
@@ -41,19 +66,12 @@ const els = {
   frictionHoldLabel: document.getElementById('frictionHoldLabel'),
   frictionCancelBtn: document.getElementById('frictionCancelBtn'),
   lockConfirmOverlay: document.getElementById('lockConfirmOverlay'),
+  lockConfirmTitle: document.getElementById('lockConfirmTitle'),
   lockConfirmDesc: document.getElementById('lockConfirmDesc'),
   lockConfirmStartBtn: document.getElementById('lockConfirmStartBtn'),
   lockConfirmCancelBtn: document.getElementById('lockConfirmCancelBtn'),
   toast: document.getElementById('toast')
 };
-
-function applyTheme(theme) {
-  if (theme === 'dark' || theme === 'light') {
-    document.documentElement.setAttribute('data-theme', theme);
-  } else {
-    document.documentElement.removeAttribute('data-theme');
-  }
-}
 
 function showToast(msg) {
   els.toast.textContent = msg;
@@ -62,11 +80,103 @@ function showToast(msg) {
   toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 2400);
 }
 
-function formatCountdown(ms) {
-  const totalSec = Math.max(0, Math.ceil(ms / 1000));
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+function formatClock(ms) {
+  return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function formatLength(minutes) {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours === 0) return `${minutes} min`;
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest}`;
+}
+
+/** Starts from the last session, made at least as strict as the setting asks for. */
+function createPlan(config) {
+  const next = { ...config.study };
+  const { strictness } = config.blocking;
+  if (strictness === 'strict') next.mode = 'strict';
+  else if (strictness === 'locked' && next.mode === 'normal') next.mode = 'locked';
+  return next;
+}
+
+function setPressed(button, pressed) {
+  button.classList.toggle('active', pressed);
+  button.setAttribute('aria-pressed', String(pressed));
+}
+
+function fillSelect(select, options, value) {
+  // Rebuilding a list closes it, so leave it alone if nothing changed
+  const key = JSON.stringify(options);
+  if (select.dataset.options === key) {
+    select.value = String(value);
+    return;
+  }
+  select.dataset.options = key;
+  select.replaceChildren(...options.map((o) => new Option(o.label, String(o.value), false, o.value === value)));
+}
+
+function renderStudyForm() {
+  for (const btn of els.lengthControl.querySelectorAll('button')) {
+    const isOther = btn.dataset.minutes === 'other';
+    setPressed(btn, isOther ? customLength : !customLength && Number(btn.dataset.minutes) === plan.minutes);
+  }
+  els.customMinutesField.classList.toggle('hidden', !customLength);
+  // A hidden box with a bad value would silently stop the form from submitting
+  els.customMinutesInput.disabled = !customLength;
+
+  const maxParts = Math.max(1, Math.min(12, Math.floor(plan.minutes / MIN_OFFERED_PART)));
+  plan.parts = Math.min(plan.parts, maxParts);
+  const partOptions = [{ value: 1, label: 'No breaks' }];
+  for (let n = 2; n <= maxParts; n++) {
+    const each = plan.minutes / n;
+    partOptions.push({
+      value: n,
+      label: `${n} × ${Number.isInteger(each) ? '' : '~'}${Math.round(each)} min`
+    });
+  }
+  fillSelect(els.partsSelect, partOptions, plan.parts);
+  els.splitField.classList.toggle('hidden', maxParts === 1);
+
+  const breaks = [...new Set([...BREAK_MINUTES, plan.breakMinutes])].sort((a, b) => a - b);
+  fillSelect(els.breakSelect, breaks.map((min) => ({ value: min, label: `${min} min breaks` })), plan.breakMinutes);
+  els.breakField.classList.toggle('hidden', plan.parts === 1);
+  els.splitWord.classList.toggle('hidden', customLength);
+
+  for (const btn of els.modeControl.querySelectorAll('button')) {
+    setPressed(btn, btn.dataset.mode === plan.mode);
+  }
+  els.modeHint.textContent = describeMode(plan);
+  renderPlanDial();
+}
+
+/** Before a session: the plan to scale, and when it would end. */
+function renderPlanDial() {
+  if (!plan) return;
+  const end = computeSessionEnd(Date.now(), plan.minutes, plan.parts, plan.breakMinutes);
+  els.dial.classList.remove('running');
+  els.sessionPhase.textContent = 'Study for';
+  els.sessionTimer.textContent = formatLength(plan.minutes);
+  els.dialNote.textContent = `until ${formatClock(end)}`;
+  drawDial(els.dialSvg, plan);
+}
+
+function renderSession() {
+  const { config, modes } = state;
+  const { session } = config;
+  const { onBreak, part, parts, phaseEndsAt } = modes.phase;
+
+  els.dial.classList.add('running');
+  els.sessionPhase.textContent = onBreak ? 'Break' : parts > 1 ? `Focus ${part} of ${parts}` : 'Focus';
+  els.sessionTimer.textContent = formatCountdown(phaseEndsAt - Date.now());
+  els.dialNote.textContent = modes.sessionStrict ? 'Strict' : modes.sessionLocked ? 'Locked' : '';
+  drawSessionDial(els.dialSvg, session);
+
+  let next = '';
+  if (onBreak) next = modes.breakOpensSites ? 'Blocked sites are open. ' : 'Blocked sites stay blocked. ';
+  else if (part < parts) next = `Then a ${session.breakMinutes} min break. `;
+  els.sessionNext.textContent = `${next}Ends at ${formatClock(session.endsAt)}.`;
+  els.endSessionBtn.classList.toggle('hidden', modes.sessionLocked);
 }
 
 async function sendMsg(payload) {
@@ -77,9 +187,10 @@ async function loadState() {
   const res = await sendMsg({ type: 'GET_STATE' });
   if (!res?.ok) return;
   state = res;
-  if (!initializedLockPref) {
-    initializedLockPref = true;
-    lockNextSession = state.config.blocking.strictness === 'locked';
+  if (!plan) {
+    plan = createPlan(state.config);
+    customLength = !PRESET_MINUTES.includes(plan.minutes);
+    els.customMinutesInput.value = plan.minutes;
   }
   render();
 }
@@ -90,32 +201,22 @@ function renderLiveStatus() {
   const now = Date.now();
 
   const snoozeLeft = config.snoozeUntil ? config.snoozeUntil - now : 0;
-  const sessionLeft = config.session.active && config.session.endsAt ? config.session.endsAt - now : 0;
 
   if (modes.snoozed && snoozeLeft > 0) {
-    els.statusText.textContent = 'Snoozed';
-    els.snoozeText.textContent = `Snoozed, ${formatCountdown(snoozeLeft)} left`;
-  } else if (modes.activeSession && sessionLeft > 0) {
-    els.statusText.textContent = modes.sessionLocked ? 'Locked timer running' : 'Timer running';
-    els.sessionTimerLabel.textContent = formatCountdown(sessionLeft);
-  } else if (modes.blockingActive || modes.pauseActive || modes.pauseAllActive) {
-    els.statusText.textContent = 'On';
-  } else {
-    els.statusText.textContent = 'Off';
+    els.blockSubtitle.textContent = `Snoozed, ${formatCountdown(snoozeLeft)} left`;
   }
+  if (modes.activeSession) renderSession();
+  else renderPlanDial();
 }
 
 function render() {
   if (!state) return;
   const { config, modes, todayStats, siteState } = state;
   applyTheme(config.theme);
-  renderLiveStatus();
-
-  // Snooze Banner
-  els.snoozeBanner.classList.toggle('hidden', !modes.snoozed);
 
   // Current Site Quick Control
   const siteButtons = els.siteControl.querySelectorAll('button');
+  els.siteControl.classList.toggle('hidden', !siteState?.supported);
   if (!siteState?.supported) {
     els.siteDomain.textContent = 'Browser page';
     els.siteDomain.title = '';
@@ -132,46 +233,38 @@ function render() {
     els.siteHint.textContent = siteState.label || 'Current tab';
     for (const b of siteButtons) {
       const active = b.dataset.action === siteState.state;
-      b.disabled = Boolean(modes.sessionLocked && siteState.state === 'block' && b.dataset.action !== 'block');
+      b.disabled = Boolean(
+        (modes.sessionLocked || modes.neverOpen) && siteState.state === 'block' && b.dataset.action !== 'block'
+      );
       b.classList.toggle('active', active);
       b.setAttribute('aria-pressed', String(active));
     }
   }
 
   // Blocking (reflects effective state including schedules!)
-  const blockingEffectiveOn = Boolean(modes.blockingActive || (config.blocking.enabled && !modes.snoozed));
-  els.blockingToggle.checked = blockingEffectiveOn;
-  els.blockingToggle.disabled = Boolean(modes.sessionLocked);
+  els.blockingToggle.checked = Boolean(config.blocking.enabled || modes.scheduleBlockActive);
+  els.blockingToggle.disabled = Boolean(modes.sessionLocked || (modes.neverOpen && els.blockingToggle.checked));
 
   const activeCategoryCount = Object.values(config.categories).filter(
     (c) => c.enabled && c.action === 'block'
   ).length;
   if (modes.sessionLocked) {
-    const endClock = new Date(config.session.endsAt).toLocaleTimeString([], {
-      hour: 'numeric',
-      minute: '2-digit'
-    });
-    els.blockSubtitle.textContent = `Locked until ${endClock}`;
+    els.blockSubtitle.textContent = `Locked until ${formatClock(config.session.endsAt)}`;
+  } else if (modes.neverOpen) {
+    els.blockSubtitle.textContent = 'Never open, set in Settings';
   } else if (modes.scheduleBlockActive && !config.blocking.enabled) {
     els.blockSubtitle.textContent = `On by schedule: ${modes.activeScheduleNames.join(', ')}`;
   } else if (activeCategoryCount > 0) {
-    els.blockSubtitle.textContent = `${activeCategoryCount} categor${activeCategoryCount === 1 ? 'y' : 'ies'} and your own sites`;
+    els.blockSubtitle.textContent = `${activeCategoryCount} categor${activeCategoryCount === 1 ? 'y' : 'ies'}, your sites`;
   } else {
-    els.blockSubtitle.textContent = 'Your own sites and short video feeds';
+    els.blockSubtitle.textContent = 'Your sites, short videos';
   }
+  els.blockSubtitle.title = els.blockSubtitle.textContent;
 
-  // Session Row
-  if (modes.activeSession) {
-    els.sessionIdleRow.classList.add('hidden');
-    els.sessionActiveRow.classList.remove('hidden');
-    els.sessionTimerLabel.textContent = formatCountdown(config.session.endsAt - Date.now());
-    els.sessionModeHint.textContent = modes.sessionLocked ? 'left (locked)' : 'left';
-    els.endSessionBtn.disabled = Boolean(modes.sessionLocked);
-  } else {
-    els.sessionIdleRow.classList.remove('hidden');
-    els.sessionActiveRow.classList.add('hidden');
-    els.lockSessionCheckbox.checked = lockNextSession;
-  }
+  // Study session
+  els.studyForm.classList.toggle('hidden', modes.activeSession);
+  els.sessionCard.classList.toggle('hidden', !modes.activeSession);
+  if (!modes.activeSession) renderStudyForm();
 
   // Pause (reflects schedule pause-all too)
   const pauseEffectiveOn = Boolean(config.pause.enabled || modes.schedulePauseAllActive);
@@ -180,26 +273,21 @@ function render() {
   els.pauseSubtitle.textContent =
     modes.schedulePauseAllActive && !config.pause.enabled
       ? `On by schedule: ${modes.activeScheduleNames.join(', ')}`
-      : `${config.pause.durationSec} second wait`;
+      : `${config.pause.durationSec} seconds on`;
 
-  const scopeBtns = els.pauseScopeControl.querySelectorAll('button');
   const effectivePauseAll = Boolean(config.pause.pauseAllWebsites || modes.schedulePauseAllActive);
-  for (const b of scopeBtns) {
-    const isAll = b.dataset.scope === 'all';
-    const isActive = isAll === effectivePauseAll;
-    b.classList.toggle('active', isActive);
-    b.setAttribute('aria-pressed', String(isActive));
-    b.disabled = !pauseEffectiveOn;
-  }
+  els.pauseScopeSelect.value = effectivePauseAll ? 'all' : 'selected';
+  els.pauseScopeSelect.classList.toggle('hidden', !config.pause.enabled);
 
-  // Footer stats + snooze button
+  // Today's stats + snooze button
   const totalResisted = (todayStats.resisted || 0) + (todayStats.blocked || 0);
   const focusedMins = todayStats.focusedMinutes || 0;
   els.todayStats.textContent =
-    `${totalResisted} stopped today` + (focusedMins > 0 ? `, ${focusedMins} min focused` : '');
+    focusedMins > 0 ? `${focusedMins} min today` : `${totalResisted} stopped today`;
 
-  els.snoozeBtn.classList.toggle('hidden', Boolean(modes.snoozed));
-  els.snoozeBtn.disabled = Boolean(modes.sessionLocked);
+  els.snoozeBtn.classList.toggle('hidden', Boolean(modes.snoozed || modes.passesDisabled || !modes.blockingActive));
+  els.resumeSnoozeBtn.classList.toggle('hidden', !modes.snoozed);
+  renderLiveStatus();
 }
 
 /**
@@ -371,13 +459,16 @@ function confirmWithFriction(descriptionText) {
   });
 }
 
-function confirmLockedSession(minutes) {
-  if (!lockNextSession) return Promise.resolve(true);
+function confirmLockedSession() {
+  if (plan.mode === 'normal') return Promise.resolve(true);
 
   return new Promise((resolve) => {
-    els.lockConfirmDesc.textContent = `Blocked sites will stay blocked for ${minutes} minute${
-      minutes === 1 ? '' : 's'
-    }. You won't be able to stop or snooze the timer.`;
+    const endClock = formatClock(computeSessionEnd(Date.now(), plan.minutes, plan.parts, plan.breakMinutes));
+    els.lockConfirmTitle.textContent = `Start a ${plan.mode} session?`;
+    els.lockConfirmDesc.textContent =
+      plan.mode === 'strict'
+        ? `Until ${endClock}, blocked and paused sites won't open at all. You can't stop or snooze this.`
+        : `The session runs until ${endClock}. You can't stop or snooze it.`;
 
     const releaseTrap = setupModalTrap(
       els.lockConfirmOverlay,
@@ -405,26 +496,19 @@ function confirmLockedSession(minutes) {
   });
 }
 
-async function startFocusSessionWithMinutes(minutes) {
-  const safeMinutes = Math.max(1, Math.min(480, Math.round(Number(minutes) || 25)));
-  const approved = await confirmLockedSession(safeMinutes);
+async function startSession() {
+  // Read the box directly: Enter submits before its change event has fired
+  if (customLength) plan.minutes = Number(els.customMinutesInput.value);
+  plan = sanitizeStudyPlan(plan);
+  els.customMinutesInput.value = plan.minutes;
+  renderStudyForm();
+
+  const approved = await confirmLockedSession();
   if (!approved) return;
 
-  const res = await sendMsg({
-    type: 'START_SESSION',
-    durationMinutes: safeMinutes,
-    locked: lockNextSession
-  });
-  if (res?.ok) {
-    els.customTimerRow.classList.add('hidden');
-    els.customTimerChip.setAttribute('aria-expanded', 'false');
-    await loadState();
-    showToast(
-      `${safeMinutes} minute timer started`
-    );
-  } else {
-    showToast(res?.error || 'Could not start the timer');
-  }
+  const res = await sendMsg({ type: 'START_SESSION', ...plan });
+  if (!res?.ok) showToast(res?.error || 'Could not start the session');
+  await loadState();
 }
 
 // Event Listeners
@@ -486,7 +570,7 @@ els.blockingToggle.addEventListener('change', async () => {
   if (!turningOn) {
     if (state.modes.scheduleBlockActive && !state.config.blocking.enabled && !state.modes.activeSession) {
       els.blockingToggle.checked = true;
-      showToast('A schedule turned this on. Snooze it or edit the schedule in Settings.');
+      showToast('A schedule turned this on. Change it in Settings.');
       return;
     }
 
@@ -495,69 +579,75 @@ els.blockingToggle.addEventListener('change', async () => {
       els.blockingToggle.checked = true;
       return;
     }
-
-    if (state.modes.activeSession && !state.modes.sessionLocked) {
-      await sendMsg({ type: 'END_SESSION' });
-    }
   }
 
-  const nextConfig = structuredClone(state.config);
-  nextConfig.blocking.enabled = turningOn;
-  if (turningOn) {
-    nextConfig.blocking.mode = 'always';
-    nextConfig.snoozeUntil = null;
-  }
-
-  const res = await sendMsg({ type: 'UPDATE_CONFIG', config: nextConfig });
+  const res = await sendMsg({ type: 'SET_SWITCHES', blocking: turningOn });
   if (!res?.ok) {
     showToast(res?.error || 'Could not update setting');
+  } else if (!turningOn && state.modes.activeSession) {
+    showToast('Sites stay blocked until the session ends');
   } else if (!turningOn && state.modes.scheduleBlockActive) {
     showToast('A schedule is still keeping blocking on');
   }
   await loadState();
 });
 
-els.lockSessionCheckbox.addEventListener('change', () => {
-  lockNextSession = els.lockSessionCheckbox.checked;
-});
-
-els.customTimerChip.addEventListener('click', () => {
-  const willShow = els.customTimerRow.classList.contains('hidden');
-  els.customTimerRow.classList.toggle('hidden', !willShow);
-  els.customTimerChip.setAttribute('aria-expanded', String(willShow));
-  if (willShow) {
-    els.customMinutesInput.focus();
-    els.customMinutesInput.select();
+els.lengthControl.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-minutes]');
+  if (!btn || !plan) return;
+  customLength = btn.dataset.minutes === 'other';
+  if (customLength) {
+    els.customMinutesInput.value = plan.minutes;
+  } else {
+    plan.minutes = Number(btn.dataset.minutes);
+    plan.parts = Math.max(1, Math.round(plan.minutes / 30));
+    els.customMinutesInput.value = plan.minutes;
   }
+  renderStudyForm();
+  if (customLength) els.customMinutesInput.select();
 });
 
-els.cancelCustomBtn.addEventListener('click', () => {
-  els.customTimerRow.classList.add('hidden');
-  els.customTimerChip.setAttribute('aria-expanded', 'false');
+els.customMinutesInput.addEventListener('input', () => {
+  const minutes = Number(els.customMinutesInput.value);
+  if (!plan || !Number.isInteger(minutes) || minutes < 1 || minutes > 480) return;
+  plan.minutes = minutes;
+  plan.parts = Math.max(1, Math.round(minutes / 30));
+  renderStudyForm();
 });
 
-els.customTimerRow.addEventListener('submit', async (e) => {
+els.partsSelect.addEventListener('change', () => {
+  plan.parts = Number(els.partsSelect.value);
+  renderStudyForm();
+});
+
+els.breakSelect.addEventListener('change', () => {
+  plan.breakMinutes = Number(els.breakSelect.value);
+  renderStudyForm();
+});
+
+els.modeControl.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-mode]');
+  if (!btn || !plan) return;
+  plan.mode = btn.dataset.mode;
+  renderStudyForm();
+});
+
+els.studyForm.addEventListener('submit', async (e) => {
   e.preventDefault();
-  await startFocusSessionWithMinutes(els.customMinutesInput.value);
-});
-
-els.sessionIdleRow.addEventListener('click', async (e) => {
-  const btn = e.target.closest('button[data-session-min]');
-  if (!btn) return;
-  await startFocusSessionWithMinutes(Number(btn.dataset.sessionMin));
+  if (plan) await startSession();
 });
 
 els.endSessionBtn.addEventListener('click', async () => {
   if (els.endSessionBtn.disabled) return;
-  const ok = await confirmWithFriction('Hold the button to end the timer early.');
+  const ok = await confirmWithFriction('Hold the button to end the session early.');
   if (!ok) return;
   const res = await sendMsg({ type: 'END_SESSION' });
   if (!res?.ok) {
-    showToast(res?.error || 'The timer is locked');
+    showToast(res?.error || 'The session is locked');
     return;
   }
   await loadState();
-  showToast('Timer ended');
+  showToast('Session ended');
 });
 
 els.pauseToggle.addEventListener('change', async () => {
@@ -566,29 +656,24 @@ els.pauseToggle.addEventListener('change', async () => {
 
   if (!turningOn && state.modes.schedulePauseAllActive && !state.config.pause.enabled) {
     els.pauseToggle.checked = true;
-    showToast('A schedule turned this on. Snooze it or edit the schedule in Settings.');
+    showToast('A schedule turned this on. Change it in Settings.');
     return;
   }
 
-  const nextConfig = structuredClone(state.config);
-  nextConfig.pause.enabled = turningOn;
-  if (turningOn) {
-    nextConfig.snoozeUntil = null;
-  }
-  await sendMsg({ type: 'UPDATE_CONFIG', config: nextConfig });
+  const res = await sendMsg({ type: 'SET_SWITCHES', pause: turningOn });
+  if (!res?.ok) showToast(res?.error || 'Could not update setting');
   await loadState();
 });
 
-els.pauseScopeControl.addEventListener('click', async (e) => {
-  const btn = e.target.closest('button[data-scope]');
-  if (!btn || btn.disabled || !state) return;
-  const pauseAll = btn.dataset.scope === 'all';
-  const nextConfig = structuredClone(state.config);
-  nextConfig.pause.enabled = true;
-  nextConfig.pause.pauseAllWebsites = pauseAll;
-  await sendMsg({ type: 'UPDATE_CONFIG', config: nextConfig });
+els.pauseScopeSelect.addEventListener('change', async () => {
+  if (!state) return;
+  const pauseAll = els.pauseScopeSelect.value === 'all';
+  const res = await sendMsg({ type: 'SET_SWITCHES', pauseAll });
   await loadState();
-  showToast(pauseAll ? 'Pausing every site' : 'Pausing selected sites only');
+  if (!res?.ok) showToast(res?.error || 'Could not update setting');
+  else if (pauseAll) showToast('Pausing every site');
+  else if (state.modes.schedulePauseAllActive) showToast('A schedule is still pausing every site');
+  else showToast('Pausing selected sites only');
 });
 
 els.snoozeBtn.addEventListener('click', async () => {
@@ -604,7 +689,7 @@ els.snoozeBtn.addEventListener('click', async () => {
   showToast('Snoozed for 5 minutes');
 });
 
-// Live countdown ticker for both Focus Sessions and Snooze
+// Live countdown ticker for both study sessions and snooze
 timerInterval = setInterval(() => {
   if (!state) return;
   const now = Date.now();
@@ -612,15 +697,18 @@ timerInterval = setInterval(() => {
     loadState();
     return;
   }
-  if (state.modes.activeSession && state.config.session.endsAt && now >= state.config.session.endsAt) {
+  if (state.modes.activeSession && now >= state.modes.phase.phaseEndsAt) {
     loadState();
     return;
   }
-  if (state.modes.snoozed || state.modes.activeSession) {
-    renderLiveStatus();
-  }
+  renderLiveStatus();
 }, 1000);
 
-window.addEventListener('unload', () => clearInterval(timerInterval));
+window.addEventListener('pagehide', () => clearInterval(timerInterval));
+
+// A shortcut, a schedule or the settings page can change things while the popup is open
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === 'local' && changes.config) loadState();
+});
 
 document.addEventListener('DOMContentLoaded', loadState);

@@ -18,9 +18,15 @@ Keep the folder where it is. Chrome loads the extension from there.
 
 - **Block** a site so it doesn't open, or **pause** it so you wait first. Set this from the toolbar for the site you're on, or for whole categories such as social media, video and news.
 - **Block short video feeds** (YouTube Shorts, Instagram Reels, Facebook Reels) without blocking the rest of the site.
-- **Pause every website**, if you want. Login pages, search engines and localhost are skipped by default.
+- **"Log in with Facebook", X and Reddit** keep working on other sites while those networks are blocked, except in Strict and Never open. You need to be logged in to the network already.
+- **Pause every website**, if you want. Login and payment pages, search engines and localhost are skipped by default.
 - **Limit your visit** to 5, 15 or 30 minutes. The pause screen comes back when time is up.
-- **Focus timers** of any length up to 8 hours. You can lock a timer so it can't be stopped early.
+- **Study sessions** of any length up to 8 hours. Split one into focus parts with breaks between, like 4 × 30 minutes with 5 minute breaks. You get a notification when a break starts, when it ends, and when the session is over.
+- **Three session modes**:
+  - *Normal*: blocked sites open on breaks, and you can stop any time.
+  - *Locked*: blocked sites open on breaks, but you can't stop early.
+  - *Strict*: blocked and paused sites don't open at all until the session ends, not even on breaks. If you also pause every website, the ones you haven't listed still just make you wait.
+- **Never open**: a setting that keeps blocked sites shut outside sessions too: no "open for 5 minutes" button, no snooze. Find it in Settings, under Blocking.
 - **Schedules** that turn blocking on at set times.
 - **Snooze** everything for 5 minutes.
 
@@ -28,7 +34,11 @@ Keep the folder where it is. Chrome loads the extension from there.
 
 **Toolbar popup**
 
-<img src="docs/popup.png" width="320" alt="Toolbar popup with Allow, Pause and Block buttons for the current site, a focus timer and pause options">
+<img src="docs/popup.png" width="320" alt="Toolbar popup for setting up a study session, with buttons for the current site and pause options">
+
+**Study session running**
+
+<img src="docs/session.png" width="320" alt="Toolbar popup during a strict session, with time left and progress through its four parts">
 
 **Blocked site**
 
@@ -55,6 +65,10 @@ Keep the folder where it is. Chrome loads the extension from there.
 | Esc | Close the tab from a pause or blocked page |
 
 You can change the first two at `chrome://extensions/shortcuts`.
+
+## Limits
+
+Strict mode covers normal browsing in this browser. It can't stop you from removing the extension, using another browser, or using an incognito window unless you allow the extension there.
 
 ## Privacy
 

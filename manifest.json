@@ -31,7 +31,8 @@
     "declarativeNetRequest",
     "tabs",
     "webNavigation",
-    "alarms"
+    "alarms",
+    "notifications"
   ],
   "host_permissions": [
     "http://*/*",
@@ -53,7 +54,8 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "src/blocked/blocked.html"
+        "src/blocked/blocked.html",
+        "fonts/hanken-grotesk.woff2"
       ],
       "matches": [
         "http://*/*",
@@ -66,13 +68,13 @@
       "suggested_key": {
         "default": "Alt+Shift+F"
       },
-      "description": "Toggle distraction blocking on or off"
+      "description": "Turn blocking on or off"
     },
     "toggle-pause-all": {
       "suggested_key": {
         "default": "Alt+Shift+P"
       },
-      "description": "Toggle mindful pause on every website"
+      "description": "Turn pause on every website on or off"
     }
   }
 }

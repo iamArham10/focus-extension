@@ -65,10 +65,18 @@ function encodePng(width, height, rgba) {
   ]);
 }
 
-/** Sample normalized icon design at (u, v) in [0, 1] x [0, 1]: a blue square with a pause sign. */
+/** Sample normalized icon design at (u, v) in [0, 1] x [0, 1]: a black timer with a quarter gone. */
 function sampleIcon(u, v) {
-  const inBar = v > 0.25 && v < 0.75 && ((u > 0.25 && u < 0.4375) || (u > 0.5625 && u < 0.75));
-  return inBar ? [255, 255, 255, 1] : [46, 109, 164, 1];
+  const radius = 0.22;
+  const cornerX = Math.max(radius - u, u - (1 - radius), 0);
+  const cornerY = Math.max(radius - v, v - (1 - radius), 0);
+  if (Math.hypot(cornerX, cornerY) > radius) return [0, 0, 0, 0];
+
+  const dx = u - 0.5;
+  const dy = v - 0.5;
+  const isSpentQuarter = dx > 0 && dy < 0;
+  if (Math.hypot(dx, dy) < 0.34 && !isSpentQuarter) return [255, 201, 31, 1];
+  return [23, 25, 26, 1];
 }
 
 function renderIcon(size) {

@@ -12,13 +12,13 @@
  */
 
 import { CATEGORY_CATALOG } from './defaults.js';
-import { normalizePattern } from './matcher.js';
+import { getActiveRules, normalizePattern } from './matcher.js';
 import { getEffectiveModes } from './schedule.js';
 
 const MAX_REGEX_RULES = 950;
 
 /** Escapes special regex metacharacters for RE2 regexFilter strings. */
-export function escapeRegex(str) {
+function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
@@ -43,22 +43,9 @@ export function patternToRegexFilter(pattern) {
   return `${hostPart}${escapedPath}(/.*|\\?.*|#.*)?$`;
 }
 
-/**
- * Builds a compact urlFilter (non-regex) for plain allow rules to conserve
- * Chrome's 1,000 regex-rule quota.
- */
-function patternToAllowUrlFilter(pattern) {
-  if (pattern.includes('/')) {
-    return `||${pattern}`;
-  }
+/** A plain filter for the same pattern. "^" ends the match at a slash, a query or the end of the URL. */
+function patternToUrlFilter(pattern) {
   return `||${pattern}^`;
-}
-
-function getSubpathPatterns(rule) {
-  if (Array.isArray(rule?.patterns) && rule.patterns.length > 0) {
-    return rule.patterns;
-  }
-  return rule?.pattern ? [rule.pattern] : [];
 }
 
 function clampPathBonus(pattern) {
@@ -71,12 +58,15 @@ function domainDepthBonus(domain) {
 
 /**
  * Compiles active dynamic rules for chrome.declarativeNetRequest.updateDynamicRules().
+ * One regex Chrome can't take makes it refuse the whole update, so those in `unsupportedRegexes`
+ * get a plain filter instead. The blocked page then can't name the site, but the site is blocked.
  */
-export function compileDynamicRules(config, blockedPageBaseUrl, nowMs = Date.now()) {
-  const modes = getEffectiveModes(config, nowMs);
+export function compileDynamicRules(baseConfig, blockedPageBaseUrl, nowMs = Date.now(), unsupportedRegexes = new Set()) {
+  const modes = getEffectiveModes(baseConfig, nowMs);
   if (!modes.blockingActive) {
     return [];
   }
+  const config = getActiveRules(baseConfig, modes);
 
   const categoryDomainBlocks = new Set();
   const subpathPresetBlocks = new Set();
@@ -112,7 +102,7 @@ export function compileDynamicRules(config, blockedPageBaseUrl, nowMs = Date.now
   // 2. Sub-path preset rules set to 'block'
   for (const rule of Object.values(config?.subpathRules || {})) {
     if (!rule?.enabled || rule.action !== 'block') continue;
-    for (const pat of getSubpathPatterns(rule)) {
+    for (const pat of rule.patterns) {
       const norm = normalizePattern(pat);
       if (norm && !customMap.has(norm)) {
         subpathPresetBlocks.add(norm);
@@ -126,17 +116,18 @@ export function compileDynamicRules(config, blockedPageBaseUrl, nowMs = Date.now
   let regexCount = 0;
 
   function addRedirectRule(pattern, priority) {
-    if (regexCount >= MAX_REGEX_RULES) return;
-    regexCount += 1;
+    const regexFilter = patternToRegexFilter(pattern);
+    const useRegex = regexCount < MAX_REGEX_RULES && !unsupportedRegexes.has(regexFilter);
+    if (useRegex) regexCount += 1;
     rules.push({
       id: nextId++,
       priority,
       action: {
         type: 'redirect',
-        redirect: { regexSubstitution: redirectBase }
+        redirect: useRegex ? { regexSubstitution: redirectBase } : { url: blockedPageBaseUrl }
       },
       condition: {
-        regexFilter: patternToRegexFilter(pattern),
+        ...(useRegex ? { regexFilter } : { urlFilter: patternToUrlFilter(pattern) }),
         isUrlFilterCaseSensitive: false,
         resourceTypes: ['main_frame']
       }
@@ -149,7 +140,7 @@ export function compileDynamicRules(config, blockedPageBaseUrl, nowMs = Date.now
       priority,
       action: { type: 'allow' },
       condition: {
-        urlFilter: patternToAllowUrlFilter(pattern),
+        urlFilter: patternToUrlFilter(pattern),
         isUrlFilterCaseSensitive: false,
         resourceTypes: ['main_frame']
       }
@@ -198,11 +189,11 @@ export function compileDynamicRules(config, blockedPageBaseUrl, nowMs = Date.now
  * Compiles temporary session allow rules (priority 50) for active emergency
  * passes on hard-blocked domains.
  * - Priority 50 beats all domain blocks (1..40) while staying BELOW subpath blocks (100+).
- * - Suppressed completely while a Locked Focus Session is active.
+ * - Suppressed completely while a locked session or "Never open" is active.
  * - Uses urlFilter (zero regex-quota cost) and validates domainKey strictly.
  */
-export function compileSessionPassRules(passes = {}, nowMs = Date.now(), sessionLocked = false) {
-  if (sessionLocked) return [];
+export function compileSessionPassRules(passes = {}, nowMs = Date.now(), passesDisabled = false) {
+  if (passesDisabled) return [];
 
   const rules = [];
   let nextId = 50000;
@@ -217,7 +208,7 @@ export function compileSessionPassRules(passes = {}, nowMs = Date.now(), session
       priority: 50,
       action: { type: 'allow' },
       condition: {
-        urlFilter: patternToAllowUrlFilter(domainKey),
+        urlFilter: patternToUrlFilter(domainKey),
         isUrlFilterCaseSensitive: false,
         resourceTypes: ['main_frame']
       }

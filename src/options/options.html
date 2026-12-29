@@ -10,24 +10,21 @@
 <body>
   <!-- First run -->
   <main id="welcomeView" class="page hidden">
-    <header class="page-header">
-      <img src="../../icons/icon-48.png" alt="" width="28" height="28">
-      <h1>Set up Still</h1>
-    </header>
+    <h1>Set up Still</h1>
 
     <h2>What should Still do with these sites?</h2>
     <p>Block stops a site from opening. Pause makes you wait a few seconds first.</p>
     <table id="welcomeCategories" class="table"></table>
 
     <h2>Pause</h2>
-    <p>
+    <p class="field">
       <label for="welcomeDuration">Wait time</label>
       <select id="welcomeDuration"></select>
     </p>
     <label class="check">
       <input id="welcomePauseAll" type="checkbox">
       <span>Pause before every website, not just the ones above
-        <small>Login pages, search engines and localhost are skipped.</small></span>
+        <small>Login and payment pages, search engines and localhost are skipped.</small></span>
     </label>
 
     <p class="actions">
@@ -37,25 +34,23 @@
   </main>
 
   <!-- Settings -->
-  <div id="dashboardView" class="page">
-    <header class="page-header">
-      <img src="../../icons/icon-48.png" alt="" width="28" height="28">
-      <h1>Still settings</h1>
+  <div id="dashboardView" class="layout">
+    <div class="side">
+      <h1>Still</h1>
+      <div class="tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+        <button type="button" class="tab active" role="tab" aria-selected="true" id="tab-button-sites" aria-controls="tab-sites" data-tab="sites">Sites</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-pause" aria-controls="tab-pause" data-tab="pause">Pause</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-focus" aria-controls="tab-focus" data-tab="focus">Blocking</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-insights" aria-controls="tab-insights" data-tab="insights">Stats and backup</button>
+      </div>
       <button id="replayWelcomeBtn" type="button" class="btn-link">Run setup again</button>
-    </header>
-
-    <div class="tabs" role="tablist" aria-label="Settings sections">
-      <button type="button" class="tab active" role="tab" aria-selected="true" aria-controls="tab-sites" data-tab="sites">Sites</button>
-      <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-pause" data-tab="pause">Pause</button>
-      <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-focus" data-tab="focus">Blocking</button>
-      <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-insights" data-tab="insights">Stats and backup</button>
     </div>
 
     <main>
-      <p id="lockedBanner" class="notice hidden" role="status">A locked timer is running. You can't loosen blocking until it ends.</p>
+      <p id="lockedBanner" class="notice hidden" role="status">A locked session is running. You can't loosen blocking until it ends.</p>
 
       <!-- Sites -->
-      <section id="tab-sites" class="tab-panel" role="tabpanel" aria-label="Sites">
+      <section id="tab-sites" class="tab-panel" role="tabpanel" aria-labelledby="tab-button-sites">
         <h2>Categories</h2>
         <p>Block stops a site from opening. Pause makes you wait a few seconds first.</p>
         <table id="categoriesList" class="table"></table>
@@ -89,7 +84,7 @@
       </section>
 
       <!-- Pause -->
-      <section id="tab-pause" class="tab-panel hidden" role="tabpanel" aria-label="Pause">
+      <section id="tab-pause" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-button-pause">
         <h2>Pause</h2>
         <label class="check">
           <input id="optPauseEnabled" type="checkbox">
@@ -121,10 +116,10 @@
           <div class="preview" aria-hidden="true">
             <strong>example.com</strong>
             <div id="previewCue"></div>
-            <div class="preview-bar"><div></div></div>
+            <div id="previewShape" class="preview-shape"></div>
             <div id="previewIntentionMock" class="preview-input">What do you need here?</div>
             <span class="preview-btn preview-btn-primary">Close tab</span>
-            <span id="previewContinueMock" class="preview-btn"></span>
+            <span class="preview-btn">Continue</span>
           </div>
         </div>
 
@@ -142,7 +137,7 @@
         <h2>Never pause</h2>
         <label class="check">
           <input id="optSkipAuth" type="checkbox">
-          <span>Login pages
+          <span>Login and payment pages
             <small>Keeps "Sign in with Google" and similar logins working.</small></span>
         </label>
         <label class="check">
@@ -157,7 +152,7 @@
       </section>
 
       <!-- Blocking -->
-      <section id="tab-focus" class="tab-panel hidden" role="tabpanel" aria-label="Blocking">
+      <section id="tab-focus" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-button-focus">
         <h2>Turning blocking off</h2>
         <fieldset>
           <legend class="sr-only">How hard it is to turn blocking off</legend>
@@ -202,13 +197,13 @@
       </section>
 
       <!-- Stats and backup -->
-      <section id="tab-insights" class="tab-panel hidden" role="tabpanel" aria-label="Stats and backup">
+      <section id="tab-insights" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-button-insights">
         <h2>Last 7 days</h2>
         <table class="table totals">
           <tbody>
             <tr><td>Visits stopped</td><td id="kpiResisted">0</td></tr>
             <tr><td>Visits continued after a pause</td><td id="kpiContinued">0</td></tr>
-            <tr><td>Time on focus timers</td><td id="kpiFocused">0 min</td></tr>
+            <tr><td>Time in study sessions</td><td id="kpiFocused">0 min</td></tr>
             <tr><td>Time saved, guessing 4 minutes per stopped visit</td><td id="kpiTimeSaved">0 min</td></tr>
           </tbody>
         </table>

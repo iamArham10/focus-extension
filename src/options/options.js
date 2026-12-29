@@ -4,6 +4,8 @@
 
 import {
   CATEGORY_CATALOG,
+  DEFAULT_MESSAGE,
+  MAX_CUSTOM_RULES,
   SUBPATH_PRESETS,
   createDefaultConfig,
   mergeConfig
@@ -11,6 +13,7 @@ import {
 import { evaluateUrl, normalizePattern } from '../shared/matcher.js';
 import { getEffectiveModes, parseTimeToMinutes } from '../shared/schedule.js';
 import { getStats, getTodayKey } from '../shared/storage.js';
+import { applyTheme } from '../shared/ui.js';
 
 let config = null;
 let welcomeDraft = null;
@@ -52,8 +55,13 @@ const STRICTNESS_LEVELS = [
   },
   {
     id: 'locked',
-    title: 'Lock focus timers',
-    desc: "New focus timers are locked by default, so you can't loosen blocking until they end."
+    title: 'Lock study sessions',
+    desc: "New study sessions start as Locked, so you can't stop them or loosen blocking until they end."
+  },
+  {
+    id: 'strict',
+    title: 'Never open',
+    desc: 'Blocked sites stay shut: no 5 minute button, no snooze, and breaks open nothing. The only way back in is to change your settings here.'
   }
 ];
 
@@ -87,7 +95,7 @@ const els = {
   optSkipLocalhost: document.getElementById('optSkipLocalhost'),
   previewCue: document.getElementById('previewCue'),
   previewIntentionMock: document.getElementById('previewIntentionMock'),
-  previewContinueMock: document.getElementById('previewContinueMock'),
+  previewShape: document.getElementById('previewShape'),
   strictnessOptions: document.getElementById('strictnessOptions'),
   optMantra: document.getElementById('optMantra'),
   optCustomRedirect: document.getElementById('optCustomRedirect'),
@@ -108,14 +116,6 @@ const els = {
   resetDefaultsBtn: document.getElementById('resetDefaultsBtn'),
   saveToast: document.getElementById('saveToast')
 };
-
-function applyTheme(theme) {
-  if (theme === 'dark' || theme === 'light') {
-    document.documentElement.setAttribute('data-theme', theme);
-  } else {
-    document.documentElement.removeAttribute('data-theme');
-  }
-}
 
 function showToast(text = 'Saved') {
   els.saveToast.textContent = text;
@@ -145,6 +145,12 @@ function requireTwoStepConfirm(button, key, defaultLabel, confirmLabel) {
   }, 4000);
   armedConfirmTimers.set(key, tid);
   return false;
+}
+
+/** A rebuilt button starts over, so forget that its old copy was waiting for a second click. */
+function disarmConfirm(key) {
+  clearTimeout(armedConfirmTimers.get(key));
+  armedConfirmTimers.delete(key);
 }
 
 async function persistConfig(toastMsg = 'Saved') {
@@ -182,12 +188,15 @@ async function refreshStateFromBackground() {
 
 function setActiveTab(tabName) {
   const validTabs = ['sites', 'pause', 'focus', 'insights'];
-  activeTab = validTabs.includes(tabName) ? tabName : 'sites';
+  const nextTab = validTabs.includes(tabName) ? tabName : 'sites';
+  if (nextTab !== activeTab) window.scrollTo(0, 0);
+  activeTab = nextTab;
 
   for (const btn of document.querySelectorAll('.tab')) {
     const isActive = btn.dataset.tab === activeTab;
     btn.classList.toggle('active', isActive);
     btn.setAttribute('aria-selected', String(isActive));
+    btn.tabIndex = isActive ? 0 : -1;
   }
   for (const panel of document.querySelectorAll('.tab-panel')) {
     panel.classList.toggle('hidden', panel.id !== `tab-${activeTab}`);
@@ -196,12 +205,14 @@ function setActiveTab(tabName) {
 
 function showWelcome(visible) {
   if (visible && modes?.sessionLocked) {
-    showToast('Not available while a locked timer is running');
+    showToast('Not available while a locked session is running');
     return;
   }
   if (visible) {
     welcomeDraft = structuredClone(config);
   }
+  // Setup and settings are long, so don't open one at the other's scroll position
+  if (els.welcomeView.classList.contains('hidden') === visible) window.scrollTo(0, 0);
   els.welcomeView.classList.toggle('hidden', !visible);
   els.dashboardView.classList.toggle('hidden', visible);
   if (visible) renderWelcome();
@@ -247,12 +258,13 @@ function setCategoryMode(catCfg, mode) {
   if (mode !== 'off') catCfg.action = mode;
 }
 
-/** Off / Pause / Block radio cells for one category row. */
-function categoryRadioCells(prefix, catId, catCfg, locked, onPick) {
+/** Off / Pause / Block picker for one category row. */
+function categoryPicker(prefix, catId, catCfg, locked, onPick) {
   const mode = getCategoryMode(catCfg);
-  return CATEGORY_ACTIONS.map((opt) => {
+  const choices = CATEGORY_ACTIONS.map((opt) => {
     const input = el('input', {
       type: 'radio',
+      value: opt.value,
       id: `${prefix}-${catId}-${opt.value}`,
       name: `${prefix}-${catId}`,
       checked: mode === opt.value,
@@ -260,17 +272,9 @@ function categoryRadioCells(prefix, catId, catCfg, locked, onPick) {
     });
     input.setAttribute('aria-label', `${CATEGORY_CATALOG[catId].label}: ${opt.label}`);
     input.addEventListener('change', () => onPick(opt));
-    return el('td', { className: 'pick' }, el('label', {}, input));
+    return el('label', {}, input, el('span', {}, opt.label));
   });
-}
-
-function categoryTableHead(withEditColumn) {
-  const row = el('tr', {}, el('th', { scope: 'col' }, 'Category'));
-  for (const opt of CATEGORY_ACTIONS) {
-    row.append(el('th', { scope: 'col', className: 'pick' }, opt.label));
-  }
-  if (withEditColumn) row.append(el('th', { scope: 'col', className: 'edit' }, 'Sites'));
-  return el('thead', {}, row);
+  return el('td', { className: 'pick' }, el('div', { className: 'pick-choices' }, ...choices));
 }
 
 function renderWelcome() {
@@ -283,11 +287,11 @@ function renderWelcome() {
         'tr',
         {},
         el('th', { scope: 'row' }, catDef.label, el('small', {}, `${catDef.domains.slice(0, 4).join(', ')}…`)),
-        ...categoryRadioCells('welcome', catId, catCfg, false, (opt) => setCategoryMode(catCfg, opt.value))
+        categoryPicker('welcome', catId, catCfg, false, (opt) => setCategoryMode(catCfg, opt.value))
       )
     );
   }
-  els.welcomeCategories.replaceChildren(categoryTableHead(false), body);
+  els.welcomeCategories.replaceChildren(body);
   els.welcomePauseAll.checked = Boolean(target.pause.pauseAllWebsites);
   fillSelect(els.welcomeDuration, durationOptions(target.pause.durationSec), target.pause.durationSec);
 }
@@ -304,8 +308,8 @@ function renderCategories() {
 
     const editBtn = el(
       'button',
-      { type: 'button', id: `edit-${catId}`, className: 'btn-link category-expand-btn' },
-      isExpanded ? 'Close' : `${activeCount} of ${catDef.domains.length}`
+      { type: 'button', id: `edit-${catId}`, className: 'btn-link' },
+      isExpanded ? 'Close' : `${activeCount} of ${catDef.domains.length} sites`
     );
     editBtn.setAttribute('aria-expanded', String(isExpanded));
     editBtn.setAttribute('aria-label', `${isExpanded ? 'Close' : 'Choose'} ${catDef.label} sites`);
@@ -320,7 +324,7 @@ function renderCategories() {
         'tr',
         {},
         el('th', { scope: 'row' }, catDef.label, el('small', {}, catDef.description)),
-        ...categoryRadioCells('cat', catId, catCfg, locked, async (opt) => {
+        categoryPicker('cat', catId, catCfg, locked, async (opt) => {
           setCategoryMode(config.categories[catId], opt.value);
           await persistConfig();
         }),
@@ -348,11 +352,11 @@ function renderCategories() {
           })
         );
       }
-      body.append(el('tr', {}, el('td', { colSpan: 5 }, domains)));
+      body.append(el('tr', {}, el('td', { colSpan: 3 }, domains)));
     }
   }
 
-  els.categoriesList.replaceChildren(categoryTableHead(true), body);
+  els.categoriesList.replaceChildren(body);
 }
 
 function renderSubpaths() {
@@ -422,13 +426,15 @@ function renderCustomRules() {
 
     const removeBtn = el(
       'button',
-      { type: 'button', className: 'btn-link', disabled: isLockedBlock },
+      { type: 'button', id: `rule-remove-${rule.id}`, className: 'btn-link', disabled: isLockedBlock },
       'Remove'
     );
     removeBtn.setAttribute('aria-label', `Remove ${rule.pattern}`);
     removeBtn.addEventListener('click', async () => {
+      const next = rules[rules.indexOf(rule) + 1] || rules[rules.indexOf(rule) - 1];
       config.customRules = config.customRules.filter((r) => r.id !== rule.id);
       await persistConfig('Removed');
+      (document.getElementById(`rule-remove-${next?.id}`) || els.rulePatternInput).focus();
     });
 
     body.append(
@@ -479,8 +485,7 @@ function renderPauseTab() {
   els.previewCue.textContent =
     pause.style === 'breathing' ? `Breathe in (${pause.durationSec})` : `Wait ${pause.durationSec} seconds`;
   els.previewIntentionMock.classList.toggle('hidden', pause.style !== 'intention');
-  els.previewContinueMock.textContent =
-    pause.defaultPassMinutes > 0 ? `Continue for ${pause.defaultPassMinutes} min` : 'Continue';
+  els.previewShape.classList.toggle('ring', pause.style !== 'breathing');
 }
 
 /** Problems and special cases worth pointing out. Returns '' for an ordinary schedule. */
@@ -512,11 +517,17 @@ function renderSchedule(sched, locked) {
   nameInput.setAttribute('aria-label', 'Schedule name');
   nameInput.addEventListener('change', () => save((v) => (sched.name = v))(nameInput.value.trim() || 'Schedule'));
 
-  const delBtn = el('button', { type: 'button', className: 'btn-link', disabled: locked }, 'Delete');
+  disarmConfirm(`del-sched-${sched.id}`);
+  const delBtn = el(
+    'button',
+    { type: 'button', id: `${id}-delete`, className: 'btn-link', disabled: locked },
+    'Delete'
+  );
   delBtn.addEventListener('click', async () => {
     if (!requireTwoStepConfirm(delBtn, `del-sched-${sched.id}`, 'Delete', 'Click again to delete')) return;
     config.schedules = config.schedules.filter((s) => s.id !== sched.id);
     await persistConfig('Schedule deleted');
+    (document.getElementById(`sched-${config.schedules[0]?.id}-delete`) || els.addScheduleBtn).focus();
   });
 
   const days = el('div', { className: 'schedule-row' });
@@ -742,10 +753,24 @@ function renderAll() {
 }
 
 // Event Wiring
-for (const btn of document.querySelectorAll('.tab')) {
+const tabs = [...document.querySelectorAll('.tab')];
+for (const [index, btn] of tabs.entries()) {
   btn.addEventListener('click', () => {
     setActiveTab(btn.dataset.tab);
     window.location.hash = btn.dataset.tab;
+  });
+  btn.addEventListener('keydown', (e) => {
+    const last = tabs.length - 1;
+    const target = {
+      ArrowDown: index === last ? 0 : index + 1,
+      ArrowUp: index === 0 ? last : index - 1,
+      Home: 0,
+      End: last
+    }[e.key];
+    if (target === undefined) return;
+    e.preventDefault();
+    tabs[target].focus();
+    tabs[target].click();
   });
 }
 
@@ -772,7 +797,12 @@ els.welcomeDuration.addEventListener('change', () => {
 
 els.finishWelcomeBtn.addEventListener('click', async () => {
   if (welcomeDraft) {
-    config = welcomeDraft;
+    // Copy only what this page asks about: other settings may have changed while it was open
+    for (const [catId, { enabled, action }] of Object.entries(welcomeDraft.categories)) {
+      Object.assign(config.categories[catId], { enabled, action });
+    }
+    const { enabled, durationSec, pauseAllWebsites } = welcomeDraft.pause;
+    Object.assign(config.pause, { enabled, durationSec, pauseAllWebsites });
     welcomeDraft = null;
   }
   config.onboarded = true;
@@ -797,7 +827,7 @@ els.skipWelcomeBtn.addEventListener('click', async () => {
 
 els.replayWelcomeBtn.addEventListener('click', () => {
   if (modes?.sessionLocked) {
-    showToast('Not available while a locked timer is running');
+    showToast('Not available while a locked session is running');
     return;
   }
   window.location.hash = 'welcome';
@@ -819,7 +849,13 @@ els.addRuleForm.addEventListener('submit', async (e) => {
   }
 
   const action = els.ruleActionSelect.value;
-  config.customRules = (config.customRules || []).filter((r) => r.pattern !== pattern);
+  const otherRules = (config.customRules || []).filter((r) => r.pattern !== pattern);
+  if (otherRules.length >= MAX_CUSTOM_RULES) {
+    els.ruleError.textContent = `You can add up to ${MAX_CUSTOM_RULES} sites. Remove one first.`;
+    els.ruleError.classList.remove('hidden');
+    return;
+  }
+  config.customRules = otherRules;
   config.customRules.unshift({
     id: `rule-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     pattern,
@@ -889,7 +925,7 @@ els.optSkipLocalhost.addEventListener('change', async () => {
 });
 
 els.optMantra.addEventListener('change', async () => {
-  config.blocking.mantra = els.optMantra.value.trim() || 'Stay with what matters right now.';
+  config.blocking.mantra = els.optMantra.value.trim() || DEFAULT_MESSAGE;
   await persistConfig();
 });
 
@@ -972,7 +1008,7 @@ els.exportBtn.addEventListener('click', () => {
 
 els.importBtn.addEventListener('click', () => {
   if (modes?.sessionLocked) {
-    showToast('Not available while a locked timer is running');
+    showToast('Not available while a locked session is running');
     return;
   }
   els.importInput.click();
@@ -1019,7 +1055,7 @@ els.clearStatsBtn.addEventListener('click', async () => {
 
 els.resetDefaultsBtn.addEventListener('click', async () => {
   if (modes?.sessionLocked) {
-    showToast('Not available while a locked timer is running');
+    showToast('Not available while a locked session is running');
     return;
   }
   if (!requireTwoStepConfirm(els.resetDefaultsBtn, 'reset-defaults', 'Reset all settings', 'Click again to reset')) {
@@ -1032,7 +1068,14 @@ els.resetDefaultsBtn.addEventListener('click', async () => {
 
 // Keep Options live-synced when changes happen in Popup or background alarms
 chrome.storage.onChanged.addListener(async (changes, areaName) => {
-  if (areaName === 'local' && (changes.config || changes.stats)) {
+  if (areaName !== 'local' || !config) return;
+  if (changes.stats) {
+    // A study session adds a minute here every minute. Redrawing the rest would undo half-typed text.
+    stats = changes.stats.newValue || {};
+    renderInsightsTab();
+  }
+  // Our own saves are drawn when the reply arrives
+  if (changes.config && JSON.stringify(mergeConfig(changes.config.newValue)) !== JSON.stringify(config)) {
     await refreshStateFromBackground();
   }
 });

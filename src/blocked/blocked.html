@@ -8,36 +8,43 @@
   <link rel="stylesheet" href="blocked.css">
 </head>
 <body>
-  <main class="box">
-    <h1><span id="domainName">This site</span> is blocked</h1>
-    <p id="reasonText" class="muted">Blocked by Still</p>
+  <main class="page">
+    <div class="copy">
+      <h1><span id="domainName">This site</span> <span id="statusWord">is blocked</span></h1>
+      <p id="messageText" class="message"></p>
+      <p id="lockedNotice" class="muted"></p>
 
-    <p id="messageText" class="message"></p>
+      <div class="buttons">
+        <button id="openSiteBtn" type="button" class="btn btn-open hidden">Open site</button>
+        <button id="closeTabBtn" type="button" class="btn btn-primary">Close tab</button>
+        <button id="goBackBtn" type="button" class="btn hidden">Go back</button>
+      </div>
 
-    <p id="sessionText" class="hidden"></p>
-
-    <div class="buttons">
-      <button id="closeTabBtn" type="button" class="btn btn-primary">Close tab</button>
-      <button id="goBackBtn" type="button" class="btn hidden">Go back</button>
+      <!-- Hidden during locked sessions, with "Never open", and for feed rules such as YouTube Shorts -->
+      <section id="emergencySection" class="pass hidden">
+        <button id="revealPassBtn" type="button" class="btn-link">I need this site for 5 minutes</button>
+        <div id="passDrawer" class="hidden">
+          <p id="passHint" tabindex="-1"></p>
+          <input id="phraseInput" type="text" class="hidden" autocomplete="off" spellcheck="false" aria-label="Confirmation phrase">
+          <button id="confirmPassBtn" type="button" class="btn" disabled>Wait 5s</button>
+        </div>
+      </section>
     </div>
 
-    <!-- Hidden during locked timers and for feed rules such as YouTube Shorts -->
-    <section id="emergencySection" class="pass hidden">
-      <button id="revealPassBtn" type="button" class="btn-link">I need this site for 5 minutes</button>
-      <div id="passDrawer" class="hidden">
-        <p id="passHint"></p>
-        <input id="phraseInput" type="text" class="hidden" autocomplete="off" spellcheck="false" aria-label="Confirmation phrase">
-        <button id="confirmPassBtn" type="button" class="btn" disabled>Wait 5s</button>
+    <div id="sessionPanel" class="dial hidden">
+      <svg id="dialSvg" aria-hidden="true"></svg>
+      <div class="dial-text">
+        <div id="sessionName"></div>
+        <div id="sessionTimer" class="dial-time"></div>
       </div>
-    </section>
-
-    <p id="lockedNotice" class="notice hidden">The timer is locked, so this site stays blocked until it ends.</p>
-
-    <footer class="footer">
-      <span id="statsLine"></span>
-      <button id="settingsBtn" type="button" class="btn-link">Change blocked sites</button>
-    </footer>
+    </div>
   </main>
+
+  <footer class="footer">
+    <span id="reasonText"></span>
+    <span id="statsLine"></span>
+    <button id="settingsBtn" type="button" class="btn-link">Change blocked sites</button>
+  </footer>
 
   <script type="module" src="blocked.js"></script>
 </body>

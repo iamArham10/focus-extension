@@ -23,6 +23,7 @@
   const OVERLAY_HOST_ID = 'still-mindful-pause-root';
   const VEIL_HOST_ID = 'still-pre-veil-root';
   const BAR_HOST_ID = 'still-timebox-bar-root';
+  const FONT_FAMILY = 'Still Hanken Grotesk'; // Named so it can't replace a font of the page's own
 
   let overlayActive = false;
   let activeOverlayDomainKey = null;
@@ -30,9 +31,7 @@
   let activeBarCleanup = null;
   let reinterventionTimer = null;
   let activePassExpiresAt = null;
-  let activePassDurationMs = null;
-  let activePassShowBar = true;
-  let activePassIsDark = false;
+  let lastLeaveAt = 0;
   let checkSeq = 0;
   let lastCheckedUrl = '';
 
@@ -100,22 +99,53 @@
     if (el) el.remove();
   }
 
-  function mountPreVeil(isDark) {
+  function mountPreVeil(isDark, maxMs = 350) {
     if (!isHtmlReadyRoot() || overlayActive || document.getElementById(VEIL_HOST_ID)) return;
     const veil = document.createElement('still-veil-host');
     veil.id = VEIL_HOST_ID;
     veil.style.cssText = `all:initial!important;position:fixed!important;inset:0!important;z-index:2147483646!important;display:block!important;background:${
-      isDark ? '#1a1a1a' : '#f5f5f5'
+      isDark ? '#1f2223' : '#f3f4f1'
     }!important;pointer-events:none!important;`;
     document.documentElement.appendChild(veil);
     // Strict fail-open safety timeout so a slow SW can never keep a page covered
-    setTimeout(removePreVeil, 350);
+    setTimeout(removePreVeil, maxMs);
+  }
+
+  /**
+   * Covers the page, then opens the blocked page. The site may ask "Leave site?", and someone may
+   * answer no, so the cover has no time limit. It goes when the site is allowed again.
+   */
+  function leaveForBlockedPage(blockedPageUrl) {
+    clearReintervention();
+    if (activeOverlayCleanup) activeOverlayCleanup();
+    const covered = document.getElementById(VEIL_HOST_ID)?.localName === 'dialog';
+    if (covered && Date.now() - lastLeaveAt < 20_000) return; // Already asked
+    lastLeaveAt = Date.now();
+
+    if (!covered && isHtmlReadyRoot()) {
+      removePreVeil();
+      pauseExistingMedia();
+      const isDark = resolveDarkTheme('system');
+      const cover = document.createElement('dialog');
+      cover.id = VEIL_HOST_ID;
+      cover.style.cssText = `all:initial!important;position:fixed!important;inset:0!important;z-index:2147483647!important;display:grid!important;place-items:center!important;width:100vw!important;height:100vh!important;font:600 24px sans-serif!important;background:${
+        isDark ? '#1f2223' : '#f3f4f1'
+      }!important;color:${isDark ? '#f1f3ef' : '#17191a'}!important;`;
+      cover.addEventListener('close', () => cover.isConnected && cover.showModal());
+      document.documentElement.appendChild(cover);
+      cover.showModal(); // Above everything, with the page behind it out of reach
+      setTimeout(() => {
+        cover.textContent = `${window.location.hostname} is blocked`;
+      }, 700);
+    }
+    window.location.replace(blockedPageUrl);
   }
 
   function hostMatchesAny(host, domains) {
     if (!Array.isArray(domains) || domains.length === 0) return false;
     const h = host.toLowerCase().replace(/\.$/, '');
-    for (const d of domains) {
+    for (const pattern of domains) {
+      const d = pattern.split('/')[0];
       if (h === d || h.endsWith(`.${d}`)) return true;
     }
     return false;
@@ -133,11 +163,22 @@
       }
 
       const host = window.location.hostname.toLowerCase().replace(/\.$/, '');
-      const matchesBlock = hostMatchesAny(host, hint.blockDomains);
-      const matchesPause = hint.pauseEnabled && hostMatchesAny(host, hint.pauseDomains);
+      const path = window.location.pathname.toLowerCase();
+      // A rule for one path, like /shorts, only covers the page there, but the worker decides
+      const blockRules = hint.blockingEnabled
+        ? (hint.blockPatterns || []).filter((pattern) => hostMatchesAny(host, [pattern]))
+        : [];
+      const matchesBlock = blockRules.some(
+        (pattern) => !pattern.includes('/') || path.startsWith(pattern.slice(pattern.indexOf('/')))
+      );
+      const listedAsPause = hostMatchesAny(host, hint.pausePatterns);
+      const matchesPause = hint.pauseEnabled && listedAsPause;
 
+      if (hint.strict && (matchesBlock || listedAsPause)) {
+        return { querySw: true, preVeil: true, veilMs: 3000, isDark };
+      }
       if (matchesBlock) {
-        return { querySw: true, preVeil: false, isDark };
+        return { querySw: true, preVeil: true, isDark };
       }
       if (matchesPause) {
         return { querySw: true, preVeil: true, isDark };
@@ -147,7 +188,7 @@
         const isLocal = host === 'localhost' || host.startsWith('127.') || host.endsWith('.local');
         return { querySw: true, preVeil: !isLocal, isDark };
       }
-      return { querySw: false, preVeil: false, isDark };
+      return { querySw: blockRules.length > 0, preVeil: false, isDark };
     } catch {
       return { querySw: true, preVeil: false, isDark: resolveDarkTheme('system') };
     }
@@ -159,7 +200,6 @@
       reinterventionTimer = null;
     }
     activePassExpiresAt = null;
-    activePassDurationMs = null;
     if (activeBarCleanup) {
       activeBarCleanup();
       activeBarCleanup = null;
@@ -196,7 +236,7 @@
           height: 100%;
           width: 100%;
           transform-origin: left center;
-          background: #2e6da4;
+          background: #ffc91f;
           transition: transform 0.9s linear;
         }
       `;
@@ -239,9 +279,6 @@
     if (remainingMs <= 0) return;
 
     activePassExpiresAt = expiresAt;
-    activePassDurationMs = durationMs;
-    activePassShowBar = showBar;
-    activePassIsDark = isDark;
 
     if (showBar) {
       mountTopProgressBar(expiresAt, durationMs, isDark);
@@ -256,17 +293,30 @@
     }, safeDelay);
   }
 
+  let fontRequested = false;
+
+  /** Shadow DOM can't declare fonts, so this adds ours to the document. The page doesn't use it. */
+  async function loadOverlayFont() {
+    if (fontRequested) return;
+    fontRequested = true;
+    try {
+      const response = await fetch(chrome.runtime.getURL('fonts/hanken-grotesk.woff2'));
+      const font = new FontFace(FONT_FAMILY, await response.arrayBuffer(), { weight: '100 900' });
+      document.fonts.add(await font.load());
+    } catch {
+      // The system font is used instead
+    }
+  }
+
   function buildOverlayStyles(isDark) {
-    const page = isDark ? '#1a1a1a' : '#f5f5f5';
-    const box = isDark ? '#222' : '#fff';
-    const text = isDark ? '#ddd' : '#333';
-    const muted = isDark ? '#aaa' : '#666';
-    const border = isDark ? '#444' : '#ddd';
-    const inputBorder = isDark ? '#777' : '#aaa';
-    const button = isDark ? '#333' : '#f5f5f5';
-    const buttonHover = isDark ? '#404040' : '#e6e6e6';
-    const link = isDark ? '#7ab8e6' : '#2a6496';
-    const error = isDark ? '#e58a88' : '#a94442';
+    const page = isDark ? '#1f2223' : '#f3f4f1';
+    const field = isDark ? '#17191a' : '#fff';
+    const text = isDark ? '#f1f3ef' : '#17191a';
+    const muted = isDark ? '#a3a9a5' : '#5c625e';
+    const track = isDark ? '#2f3334' : '#e2e5df';
+    const line = isDark ? '#363a3b' : '#d9dcd5';
+    const lineStrong = isDark ? '#7a817d' : '#838984';
+    const error = isDark ? '#ff8f7d' : '#b32a19';
 
     return `
       :host {
@@ -293,142 +343,230 @@
       .page {
         position: fixed;
         inset: 0;
-        padding: 80px 16px 32px;
+        display: flex;
+        flex-direction: column;
+        padding: 0 clamp(20px, 6vw, 88px);
         overflow-y: auto;
         overscroll-behavior: contain;
         background: ${page};
         color: ${text};
-        font: 14px/1.43 Arial, Helvetica, sans-serif;
+        font: 15px/1.45 '${FONT_FAMILY}', 'Helvetica Neue', Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
       }
-      .box {
-        max-width: 520px;
+      .main {
+        display: flex;
+        flex: 1 0 auto;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 40px clamp(40px, 7vw, 112px);
+        width: 100%;
+        max-width: 1120px;
         margin: 0 auto;
-        padding: 24px;
-        border: 1px solid ${border};
-        background: ${box};
+        padding: 40px 0;
+      }
+      .copy {
+        flex: 1 1 360px;
+        min-width: 0;
       }
       h1 {
-        margin: 0;
-        font-size: 24px;
-        line-height: 1.25;
-        overflow-wrap: anywhere;
+        max-width: 15ch;
+        margin: 0 0 28px;
+        font-size: clamp(34px, 5vw, 58px);
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        line-height: 1.04;
       }
       p {
-        margin: 0 0 16px;
+        margin: 0 0 12px;
+      }
+      .site {
+        overflow-wrap: anywhere;
+        font-size: 18px;
+      }
+      .site strong {
+        font-weight: 650;
       }
       .muted {
         color: ${muted};
       }
-      .prompt {
-        margin-top: 16px;
-        font-size: 16px;
+      .timer {
+        position: relative;
+        flex: 0 0 auto;
+        display: grid;
+        place-items: center;
+        width: clamp(200px, 26vw, 300px);
+        height: clamp(200px, 26vw, 300px);
+        font-size: 18px;
+        text-align: center;
       }
-      .bar {
-        height: 12px;
-        margin: 6px 0 20px;
-        border: 1px solid ${inputBorder};
+      .shape {
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
       }
-      .bar-fill {
-        width: 0;
-        height: 100%;
-        background: #2e6da4;
-        transition: width 120ms linear;
+      /* Grows as you breathe in, shrinks as you breathe out */
+      .breathing .shape {
+        background: #ffc91f;
+        transform: scale(calc(0.6 + 0.4 * var(--level, 0)));
+        transition: transform 160ms linear;
+      }
+      .breathing .timer-text {
+        color: #17191a;
+      }
+      /* A ring that runs down */
+      .counting .shape {
+        background: conic-gradient(#ffc91f calc((1 - var(--level, 0)) * 360deg), ${track} 0);
+        mask: radial-gradient(closest-side, transparent 80%, #000 80.5%);
+      }
+      .timer-text {
+        position: relative;
+        line-height: 1.2;
+      }
+      .timer-text div:last-child {
+        font-size: 44px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.02em;
       }
       label {
         display: block;
-        margin-bottom: 4px;
+        margin-bottom: 6px;
       }
       input {
         width: 100%;
-        height: 32px;
-        padding: 4px 8px;
-        border: 1px solid ${inputBorder};
-        border-radius: 0;
-        background: ${box};
+        max-width: 420px;
+        height: 44px;
+        padding: 0 12px;
+        border: 1px solid ${lineStrong};
+        border-radius: 8px;
+        background: ${field};
         color: ${text};
         font: inherit;
       }
       .reasons {
         display: flex;
         flex-wrap: wrap;
-        gap: 4px 14px;
-        margin: 6px 0 20px;
+        gap: 4px 18px;
+        margin: 10px 0 28px;
       }
       button {
-        padding: 5px 12px;
-        border: 1px solid ${inputBorder};
-        border-radius: 0;
-        background: ${button};
+        min-height: 46px;
+        padding: 0 22px;
+        border: 1px solid ${lineStrong};
+        border-radius: 8px;
+        background: transparent;
         color: ${text};
         font: inherit;
+        font-size: 16px;
+        font-weight: 550;
         cursor: pointer;
       }
       button:hover:not(:disabled) {
-        background: ${buttonHover};
+        background: ${track};
       }
       button:disabled {
-        opacity: 0.5;
+        opacity: 0.45;
         cursor: not-allowed;
       }
-      button.primary,
-      button.active {
-        border-color: #2e6da4;
-        background: #2e6da4;
-        color: #fff;
+      button.primary {
+        border-color: #ffc91f;
+        background: #ffc91f;
+        color: #17191a;
+        font-weight: 650;
       }
-      button.primary:hover:not(:disabled),
-      button.active:hover:not(:disabled) {
-        background: #245682;
+      button.primary:hover:not(:disabled) {
+        border-color: #f2b900;
+        background: #f2b900;
       }
       button.link {
+        min-height: 0;
         padding: 0;
         border: 0;
         background: none;
-        color: ${link};
+        font-size: inherit;
+        font-weight: inherit;
+        text-decoration: underline;
+        text-decoration-color: ${lineStrong};
+        text-underline-offset: 3px;
       }
       button.link:hover:not(:disabled) {
         background: none;
-        text-decoration: underline;
+        text-decoration-color: currentColor;
       }
       :focus-visible {
-        outline: 2px solid ${link};
-        outline-offset: 1px;
+        outline: 2px solid ${text};
+        outline-offset: 2px;
       }
       .continue {
-        margin-top: 20px;
-        padding-top: 16px;
-        border-top: 1px solid ${border};
+        margin-top: 32px;
+      }
+      .continue-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin-top: 8px;
       }
       .durations {
         display: flex;
-        margin: 4px 0 12px;
+        padding: 3px;
+        border-radius: 8px;
+        background: ${track};
       }
       .durations button {
-        position: relative;
+        min-height: 40px;
+        padding: 0 13px;
+        border: 0;
+        border-radius: 6px;
+        font-size: 15px;
+        white-space: nowrap;
       }
-      .durations button + button {
-        margin-left: -1px;
+      .durations button:hover:not(.active) {
+        background: ${line};
       }
-      .durations button:focus-visible {
-        z-index: 1;
+      .durations button.active {
+        background: ${text};
+        color: ${page};
+      }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+      }
+      @media (forced-colors: active) {
+        .durations button.active {
+          outline: 2px solid Highlight;
+        }
+        .shape {
+          forced-color-adjust: none;
+        }
       }
       .error {
-        margin-top: 8px;
+        margin-top: 10px;
         color: ${error};
       }
       .footer {
         display: flex;
+        flex-wrap: wrap;
         justify-content: space-between;
-        gap: 16px;
-        margin-top: 24px;
-        padding-top: 12px;
-        border-top: 1px solid ${border};
+        gap: 4px 24px;
+        width: 100%;
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 16px 0 20px;
+        border-top: 1px solid ${line};
         color: ${muted};
-        font-size: 12px;
+        font-size: 14px;
       }
       .footer-links {
         display: flex;
-        gap: 14px;
+        gap: 20px;
+        color: ${text};
+      }
+      .footer-links button {
+        color: inherit;
       }
     `;
   }
@@ -461,6 +599,7 @@
     // Mute tab audio at browser level (silences Shadow DOM videos, iframes, Web Audio) + pause DOM media
     sendRuntimeMessage({ type: 'SET_TAB_MUTE', muted: true });
     pauseExistingMedia();
+    loadOverlayFont();
 
     const existing = document.getElementById(OVERLAY_HOST_ID);
     if (existing) existing.remove();
@@ -482,42 +621,44 @@
     const backdrop = document.createElement('div');
     backdrop.className = 'page';
 
+    const main = document.createElement('div');
+    main.className = 'main';
     const card = document.createElement('div');
-    card.className = 'box';
+    card.className = 'copy';
+
+    const siteLine = document.createElement('p');
+    siteLine.className = 'site';
+    const siteName = document.createElement('strong');
+    siteName.textContent = domain;
+    siteLine.appendChild(siteName);
+    if (isReintervention) {
+      siteLine.append(', your time is up');
+    } else if (visitCount > 1) {
+      siteLine.append(`, visit ${visitCount} this hour`);
+    }
+    card.appendChild(siteLine);
 
     const heading = document.createElement('h1');
-    heading.textContent = domain;
-    card.appendChild(heading);
-
-    const statusLine = document.createElement('p');
-    statusLine.className = 'muted';
-    if (isReintervention) {
-      statusLine.textContent = 'Your time on this site is up.';
-    } else {
-      const facts = [];
-      if (visitCount > 1) facts.push(`Visit ${visitCount} this hour`);
-      if (todayResisted > 0) facts.push(`${todayResisted} visit${todayResisted === 1 ? '' : 's'} stopped today`);
-      statusLine.textContent = facts.join(', ');
-    }
-    if (statusLine.textContent) card.appendChild(statusLine);
-
-    const promptLine = document.createElement('p');
-    promptLine.className = 'prompt';
-    promptLine.textContent = isReintervention
+    heading.textContent = isReintervention
       ? 'Are you done here?'
       : prompt || 'Is this what you meant to open?';
-    card.appendChild(promptLine);
+    card.appendChild(heading);
 
-    // Countdown: a line of text and a plain bar
-    const countText = document.createElement('div');
-    card.appendChild(countText);
-    const bar = document.createElement('div');
-    bar.className = 'bar';
-    bar.setAttribute('aria-hidden', 'true');
-    const barFill = document.createElement('div');
-    barFill.className = 'bar-fill';
-    bar.appendChild(barFill);
-    card.appendChild(bar);
+    // Countdown: a disc to breathe with, or a ring that runs down
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const timer = document.createElement('div');
+    timer.className = `timer ${styleMode === 'breathing' && !reducedMotion ? 'breathing' : 'counting'}`;
+    const shape = document.createElement('div');
+    shape.className = 'shape';
+    const timerText = document.createElement('div');
+    timerText.className = 'timer-text';
+    const countLabel = document.createElement('div');
+    const countNumber = document.createElement('div');
+    timerText.append(countLabel, countNumber);
+    timer.append(shape, timerText);
+    const readyStatus = document.createElement('div');
+    readyStatus.className = 'sr-only';
+    readyStatus.setAttribute('role', 'status');
 
     // "Ask me why" style: a reason is needed before continuing
     let intentionInput = null;
@@ -571,7 +712,8 @@
     }
 
     const durLabel = document.createElement('div');
-    durLabel.textContent = 'Or open it for:';
+    durLabel.className = 'muted';
+    durLabel.textContent = 'Or open it for';
     secondary.appendChild(durLabel);
 
     const durRow = document.createElement('div');
@@ -598,12 +740,15 @@
       durButtons.push(btn);
       durRow.appendChild(btn);
     }
-    secondary.appendChild(durRow);
+    const continueRow = document.createElement('div');
+    continueRow.className = 'continue-row';
+    continueRow.appendChild(durRow);
+    secondary.appendChild(continueRow);
 
     const continueBtn = document.createElement('button');
     continueBtn.type = 'button';
     continueBtn.disabled = true;
-    secondary.appendChild(continueBtn);
+    continueRow.appendChild(continueBtn);
 
     const inlineError = document.createElement('div');
     inlineError.className = 'error';
@@ -618,19 +763,17 @@
     footer.className = 'footer';
 
     const hintSpan = document.createElement('span');
-    hintSpan.textContent = 'Press Esc to close the tab';
+    hintSpan.textContent =
+      todayResisted > 0
+        ? `Esc closes the tab. ${todayResisted} visit${todayResisted === 1 ? '' : 's'} stopped today.`
+        : 'Esc closes the tab.';
     footer.appendChild(hintSpan);
 
     const actionsSpan = document.createElement('span');
     actionsSpan.className = 'footer-links';
-    const canGoBack =
-      typeof window.navigation?.canGoBack === 'boolean'
-        ? window.navigation.canGoBack
-        : window.history.length > 1;
-
     let submitting = false;
 
-    if (canGoBack) {
+    if (window.history.length > 1) {
       const backLink = document.createElement('button');
       backLink.type = 'button';
       backLink.className = 'link';
@@ -672,9 +815,8 @@
     }
 
     footer.appendChild(actionsSpan);
-    card.appendChild(footer);
-
-    backdrop.appendChild(card);
+    main.append(card, timer, readyStatus);
+    backdrop.append(main, footer);
     dialog.appendChild(backdrop);
     shadow.appendChild(dialog);
 
@@ -720,6 +862,7 @@
     let lastVisibleTickTs = document.visibilityState === 'visible' ? Date.now() : null;
     let countdownDone = false;
     let tickId = null;
+    let lastMediaCheckTs = Date.now();
 
     function updateContinueButton() {
       const remainingSec = Math.max(0, Math.ceil((totalMs - accumulatedVisibleMs) / 1000));
@@ -753,7 +896,11 @@
           accumulatedVisibleMs += Math.max(0, Math.min(500, now - lastVisibleTickTs));
         }
         lastVisibleTickTs = now;
-        pauseExistingMedia();
+        // Walks the whole page to find players inside shadow DOM, so not on every tick
+        if (now - lastMediaCheckTs >= 1000) {
+          lastMediaCheckTs = now;
+          pauseExistingMedia();
+        }
       } else {
         lastVisibleTickTs = null;
       }
@@ -763,21 +910,24 @@
 
       if (remainingSec === 0) {
         countdownDone = true;
-        barFill.style.width = '100%';
-        countText.textContent = 'You can continue now.';
+        timer.style.setProperty('--level', '1');
+        countLabel.textContent = 'Ready';
+        countNumber.textContent = '';
+        readyStatus.textContent = 'You can continue now';
         if (tickId !== null) {
           clearInterval(tickId);
           tickId = null;
         }
       } else if (styleMode === 'breathing') {
-        // The bar fills while breathing in and empties while breathing out
         const phase = (progress * breaths) % 1;
         const breathingIn = phase < 0.5;
-        barFill.style.width = `${(breathingIn ? phase : 1 - phase) * 200}%`;
-        countText.textContent = `${breathingIn ? 'Breathe in' : 'Breathe out'} (${remainingSec})`;
+        timer.style.setProperty('--level', reducedMotion ? progress : (breathingIn ? phase : 1 - phase) * 2);
+        countLabel.textContent = breathingIn ? 'Breathe in' : 'Breathe out';
+        countNumber.textContent = String(remainingSec);
       } else {
-        barFill.style.width = `${progress * 100}%`;
-        countText.textContent = `Wait ${remainingSec} second${remainingSec === 1 ? '' : 's'}`;
+        timer.style.setProperty('--level', progress);
+        countLabel.textContent = 'Wait';
+        countNumber.textContent = String(remainingSec);
       }
 
       updateContinueButton();
@@ -909,7 +1059,6 @@
       if (continueBtn.disabled || submitting) return;
       submitting = true;
       inlineError.style.display = 'none';
-      const intention = intentionInput ? intentionInput.value.trim() : '';
 
       if (selectedMinutes === 0) {
         // True tab-scoped "This visit" pass (cleared when tab closes or changes domain)
@@ -928,8 +1077,7 @@
       const res = await sendRuntimeMessage({
         type: 'GRANT_PASS',
         durationMs,
-        passType: 'pause',
-        intention
+        passType: 'pause'
       });
 
       if (res?.ok && res.pass?.expiresAt) {
@@ -972,14 +1120,18 @@
     if (!skipFastPath && !isReintervention && !overlayActive) {
       const hint = await shouldContactServiceWorkerFastPath();
       if (mySeq !== checkSeq || window.location.href !== url) return;
-      if (!hint.querySw) return;
+      if (!hint.querySw) {
+        removePreVeil(); // Left over if this page came back from the back/forward cache
+        return;
+      }
       if (hint.preVeil) {
-        mountPreVeil(hint.isDark);
+        mountPreVeil(hint.isDark, hint.veilMs);
       }
     }
 
     const response = await sendRuntimeMessage({ type: 'EVALUATE_URL', url });
-    removePreVeil();
+    // On a block, stay covered until the blocked page replaces this one
+    if (response?.evaluation?.decision !== 'block') removePreVeil();
 
     // Discard stale responses if a newer navigation or re-check already started
     if (mySeq !== checkSeq || window.location.href !== url) return;
@@ -988,9 +1140,7 @@
     const { evaluation, pauseConfig, theme } = response;
 
     if (evaluation.decision === 'block' && response.blockedPageUrl) {
-      clearReintervention();
-      if (activeOverlayCleanup) activeOverlayCleanup();
-      window.location.replace(response.blockedPageUrl);
+      leaveForBlockedPage(response.blockedPageUrl);
       return;
     }
 
@@ -1027,7 +1177,8 @@
   // Instant BFCache restoration check
   window.addEventListener('pageshow', (e) => {
     if (e.persisted) {
-      checkCurrentUrl(false, true);
+      lastLeaveAt = 0;
+      checkCurrentUrl(false, false);
     }
   });
 
@@ -1060,15 +1211,25 @@
   window.addEventListener('popstate', onUrlMaybeChanged);
   window.addEventListener('hashchange', onUrlMaybeChanged);
 
+  /** Every open tab gets this, so ask the worker only if this page could be affected. */
+  async function handleStateChanged() {
+    if (!overlayActive && !activePassExpiresAt) {
+      const { querySw } = await shouldContactServiceWorkerFastPath();
+      if (!querySw) {
+        removePreVeil();
+        return;
+      }
+    }
+    checkCurrentUrl(false, true);
+  }
+
   chrome.runtime.onMessage.addListener((message) => {
     if (message?.type === 'STILL_REDIRECT_BLOCKED' && message.blockedPageUrl) {
-      clearReintervention();
-      if (activeOverlayCleanup) activeOverlayCleanup();
-      window.location.replace(message.blockedPageUrl);
+      leaveForBlockedPage(message.blockedPageUrl);
     } else if (message?.type === 'STILL_URL_CHANGED') {
       checkCurrentUrl(false, true);
     } else if (message?.type === 'STILL_STATE_CHANGED') {
-      checkCurrentUrl(false, true);
+      handleStateChanged();
     }
   });
 })();

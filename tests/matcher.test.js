@@ -8,7 +8,8 @@ import {
   getDomainPassKey,
   getSiteRuleState,
   isSafeListedUrl,
-  normalizePattern
+  normalizePattern,
+  overlapsBlockedSite
 } from '../src/shared/matcher.js';
 
 test('normalizePattern & getDomainPassKey preserve 2-label domains like mobile.de and m.me', () => {
@@ -176,8 +177,11 @@ test('mergeConfig safely sanitizes corrupted or malicious imported JSON', () => 
   });
 
   assert.deepEqual(sanitized.categories.social.disabledDomains, ['x.com']);
-  assert.equal(sanitized.customRules.length, 1);
-  assert.equal(sanitized.customRules[0].pattern, 'valid.com');
+  // International names are kept the way browsers store them
+  assert.deepEqual(
+    sanitized.customRules.map((r) => r.pattern),
+    ['valid.com', new URL('https://nonascii-🚀.com').hostname]
+  );
 });
 
 test('escalating delay and getSiteRuleState report accurate values including isSubpath and safe-list', () => {
@@ -198,4 +202,32 @@ test('escalating delay and getSiteRuleState report accurate values including isS
   const googleState = getSiteRuleState('https://www.google.com/search?q=hi', cfg);
   assert.equal(googleState.isSafeListed, true);
   assert.equal(googleState.state, 'allow');
+});
+
+test('addresses with wildcards are cleaned up or refused', () => {
+  assert.equal(normalizePattern('example.com/*'), 'example.com');
+  assert.equal(normalizePattern('example.com/a*b'), null);
+  assert.equal(normalizePattern('example.com/a|b'), null);
+  assert.equal(normalizePattern(`example.com/${'a'.repeat(300)}`), null);
+});
+
+test('an encoded path cannot slip past a path rule', () => {
+  const cfg = createDefaultConfig();
+  assert.equal(evaluateUrl('https://www.youtube.com/%73horts/abc', cfg).decision, 'block');
+  assert.equal(evaluateUrl('https://www.youtube.com//shorts/abc', cfg).decision, 'block');
+});
+
+test('overlapsBlockedSite finds broader and narrower rules on a blocked domain', () => {
+  const cfg = createDefaultConfig();
+  cfg.customRules = [
+    { id: '1', pattern: 'a.com/foo/bar', action: 'block' },
+    { id: '2', pattern: 'sub.b.com', action: 'block' }
+  ];
+  const overlaps = (pattern, includePaths = true) => overlapsBlockedSite(pattern, cfg, { includePaths });
+
+  assert.equal(overlaps('a.com/foo'), true);
+  assert.equal(overlaps('b.com/x'), true);
+  assert.equal(overlaps('deep.sub.b.com'), true);
+  assert.equal(overlaps('nota.com'), false);
+  assert.equal(overlaps('a.com', false), false);
 });

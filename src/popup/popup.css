@@ -1,156 +1,239 @@
 body {
-  width: 320px;
-  font-size: 13px;
+  width: 340px;
+  font-size: 14px;
+}
+
+/* The face of the timer */
+.face {
+  padding: 12px 16px 14px;
+  background: var(--ink);
+  color: var(--on-ink);
+}
+
+.face :focus-visible {
+  outline-color: var(--yellow);
 }
 
 .header {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-alt);
 }
 
 .header strong {
-  font-size: 15px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.header span {
+  color: var(--on-ink-muted);
+  font-size: 13px;
 }
 
 .header .btn-link {
   margin-left: auto;
 }
 
-section {
-  padding: 12px;
-  border-bottom: 1px solid var(--border);
+.dial {
+  width: 144px;
+  height: 144px;
+  margin: 2px auto 0;
+  font-size: 12px;
 }
 
-.snooze {
+.dial .dial-time {
+  font-size: 28px;
+}
+
+.dial-note {
+  color: var(--on-ink-muted);
+}
+
+.dial.running {
+  width: 220px;
+  height: 220px;
+  margin-top: 10px;
+  font-size: 14px;
+}
+
+.running .dial-time {
+  font-size: 46px;
+}
+
+.session-card {
+  margin-top: 12px;
+  text-align: center;
+}
+
+.session-card .btn {
+  margin-top: 12px;
+  border-color: #6d7370;
+}
+
+.session-card .btn:hover:not(:disabled) {
+  background: var(--ink-raised);
+}
+
+/* Setting up a session */
+#studyForm {
+  padding: 12px 16px 14px;
+}
+
+.plan-row {
   display: flex;
-  justify-content: space-between;
-  border-width: 0 0 1px;
+  gap: 8px;
+  margin: 10px 0;
 }
 
-.site-domain {
-  overflow: hidden;
+.plan-row label {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-muted);
+}
+
+.plan-row input,
+.plan-row select {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  color: var(--text);
+  font-weight: 550;
+}
+
+#customMinutesField {
+  flex: 0 0 60px;
+}
+
+.mode-hint {
+  min-height: 36px;
+  margin: 7px 0 9px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.start-btn {
+  width: 100%;
+  height: 42px;
   font-size: 15px;
-  font-weight: bold;
+}
+
+/* Everything that isn't the session */
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 51px;
+  padding: 5px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.row-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.row-title {
+  display: block;
+  overflow: hidden;
+  font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.hint {
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-#siteControl,
-#pauseScopeControl {
-  margin-top: 8px;
-}
-
-/* Lines content up with the checkbox label above it */
-.indent {
-  margin-left: 21px;
-}
-
-.main-check,
-.lock-check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+label.row-title {
   cursor: pointer;
 }
 
-.main-check {
-  font-size: 14px;
-  font-weight: bold;
-}
-
-.timer-label {
-  margin: 10px 0 4px;
-}
-
-.timer-buttons {
+.hint {
   display: flex;
-  gap: 5px;
-}
-
-.timer-buttons .btn {
-  flex: 1;
-  padding: 5px 0;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 13px;
   white-space: nowrap;
 }
 
-.custom-timer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
+/* Only the words are cut short, never the control beside them */
+#siteHint,
+.hint span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.custom-timer input {
-  width: 64px;
+#siteHint {
+  display: block;
 }
 
-.lock-check {
-  margin-top: 10px;
+.hint .btn-link,
+.hint .inline-select {
+  flex-shrink: 0;
+  color: var(--text);
 }
 
-.session-active {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
+#siteControl {
+  flex-shrink: 0;
 }
 
-.session-active .btn {
-  margin-left: auto;
+.row .choice button {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 13px;
 }
 
-.session-timer {
-  font-size: 18px;
-  font-variant-numeric: tabular-nums;
+.inline-select {
+  height: auto;
+  padding: 0 14px 0 0;
+  border: 0;
+  border-radius: 2px;
+  background-color: transparent;
+  background-position: right center;
+  background-size: 8px;
+  color: var(--text);
 }
 
-.footer {
-  display: flex;
-  justify-content: space-between;
-  padding: 10px 12px;
-  background: var(--bg-alt);
-  font-size: 12px;
-}
-
+/* Dialogs */
 .overlay {
   position: fixed;
   inset: 0;
   display: flex;
-  align-items: center;
-  padding: 16px;
-  background: rgba(0, 0, 0, 0.5);
+  align-items: flex-end;
+  background: rgba(10, 11, 11, 0.6);
 }
 
 .dialog {
   width: 100%;
-  padding: 16px;
-  border: 1px solid #888;
+  padding: 20px 16px 16px;
   background: var(--bg);
 }
 
 .dialog h2 {
-  margin: 0 0 8px;
-  font-size: 16px;
+  margin: 0 0 6px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 
 .dialog p {
-  margin: 0 0 14px;
+  margin: 0 0 16px;
+}
+
+.dialog .btn {
+  width: 100%;
+  height: 42px;
+}
+
+.dialog .btn + .btn {
+  margin-top: 8px;
 }
 
 .hold-btn {
   position: relative;
-  width: 100%;
-  margin-bottom: 8px;
-  padding: 9px;
+  overflow: hidden;
   touch-action: none;
   user-select: none;
 }
@@ -159,8 +242,8 @@ section {
   position: absolute;
   inset: 0 auto 0 0;
   width: 0;
-  background: var(--primary);
-  opacity: 0.35;
+  background: var(--yellow);
+  opacity: 0.6;
 }
 
 .hold-label {
@@ -172,8 +255,7 @@ section {
   right: 0;
   bottom: 0;
   left: 0;
-  padding: 9px 12px;
-  background: #333;
-  color: #fff;
-  font-size: 12px;
+  padding: 11px 16px;
+  background: var(--ink);
+  color: var(--on-ink);
 }

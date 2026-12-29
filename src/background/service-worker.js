@@ -11,21 +11,30 @@
  *   concurrent updates never race or collide on rule IDs.
  */
 
-import { CATEGORY_CATALOG, MINDFUL_PROMPTS, mergeConfig } from '../shared/defaults.js';
+import {
+  CATEGORY_CATALOG,
+  MAX_CUSTOM_RULES,
+  MINDFUL_PROMPTS,
+  createIdleSession,
+  mergeConfig,
+  sanitizeStudyPlan
+} from '../shared/defaults.js';
 import { compileDynamicRules, compileSessionPassRules } from '../shared/dnr-compiler.js';
 import {
-  domainMatches,
   evaluateUrl,
-  getDomainPassKey,
+  findMatchedRule,
+  getActiveRules,
   getSiteRuleState,
   normalizePattern,
+  overlapsBlockedSite,
   parseTargetUrl
 } from '../shared/matcher.js';
-import { getEffectiveModes } from '../shared/schedule.js';
+import { computeSessionEnd, getEffectiveModes, getSessionPhase } from '../shared/schedule.js';
 import {
+  RejectedChange,
   clearTabVisitPass,
   getConfig,
-  getLastBlockingActive,
+  getLastModes,
   getSessionState,
   getTodayStats,
   grantDomainPass,
@@ -35,26 +44,18 @@ import {
   recordHourlyVisit,
   recordStatEvent,
   revokeAllBlockPasses,
-  saveConfig,
-  setLastBlockingActive,
+  setLastModes,
   setSavedTabMuteState,
   updateConfig
 } from '../shared/storage.js';
 
 const TICK_ALARM = 'still-tick';
 const SESSION_END_ALARM = 'still-session-end';
+const SESSION_PHASE_ALARM = 'still-session-phase';
 const SNOOZE_END_ALARM = 'still-snooze-end';
 const PASS_EXPIRE_PREFIX = 'still-pass-expire:';
 const EARLY_SKEW_MS = 1500;
-
-// In-process single-flight coalescing state for DNR updates (not durable state; safe across SW restarts)
-let dynamicSyncRunning = false;
-let dynamicSyncPending = false;
-let dynamicSyncWaiters = [];
-
-let sessionSyncRunning = false;
-let sessionSyncPending = false;
-let sessionSyncWaiters = [];
+const TAB_REPLY_MS = 500;
 
 function getBlockedPageUrl(targetUrl = '') {
   const base = chrome.runtime.getURL('src/blocked/blocked.html');
@@ -98,145 +99,177 @@ async function ensureTickerAlarm() {
   }
 }
 
+/** Sets the alarms that end the session and switch between its focus parts and breaks. */
+async function scheduleSessionAlarms(session, nowMs = Date.now()) {
+  const phase = getSessionPhase(session, nowMs);
+  if (!phase) {
+    await chrome.alarms.clear(SESSION_END_ALARM);
+    await chrome.alarms.clear(SESSION_PHASE_ALARM);
+    return;
+  }
+  await chrome.alarms.create(SESSION_END_ALARM, { when: session.endsAt });
+  if (phase.phaseEndsAt < session.endsAt) {
+    await chrome.alarms.create(SESSION_PHASE_ALARM, { when: phase.phaseEndsAt });
+  } else {
+    await chrome.alarms.clear(SESSION_PHASE_ALARM);
+  }
+}
+
+async function notify(title, message) {
+  try {
+    // One id, so each notification replaces the last instead of piling up
+    await chrome.notifications.create('still-session', {
+      type: 'basic',
+      iconUrl: chrome.runtime.getURL('icons/icon-128.png'),
+      title,
+      message
+    });
+  } catch (err) {
+    console.error('[Still] notification error:', err);
+  }
+}
+
+async function notifyPhase(session, modes) {
+  const { phase } = modes;
+  if (!phase) return;
+  if (phase.onBreak) {
+    const mins = Math.max(1, Math.round((phase.phaseEndsAt - Date.now()) / 60000));
+    await notify(
+      `Break: ${mins} min`,
+      modes.breakOpensSites ? 'Blocked sites are open until it ends.' : 'Blocked sites stay blocked.'
+    );
+  } else {
+    const stayedShut = session.strict || modes.neverOpen;
+    await notify(
+      `Focus ${phase.part} of ${phase.parts}`,
+      stayedShut ? 'The break is over.' : 'The break is over. Sites are blocked again.'
+    );
+  }
+}
+
+/** Chrome returns rules with their keys in another order, so compare them sorted. */
+function toComparable(value) {
+  if (Array.isArray(value)) return value.map(toComparable);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, toComparable(value[key])]));
+}
+
 function rulesEqual(a, b) {
-  if (a.length !== b.length) return false;
-  return JSON.stringify(a) === JSON.stringify(b);
+  return JSON.stringify(toComparable(a)) === JSON.stringify(toComparable(b));
 }
 
-/**
- * Coalesced single-flight dynamic DNR rule synchronizer.
- * Re-reads latest config on each pass so concurrent calls never race on rule IDs.
- */
-async function syncDynamicRulesSerialized() {
-  return new Promise((resolve, reject) => {
-    dynamicSyncWaiters.push({ resolve, reject });
-    dynamicSyncPending = true;
-    if (!dynamicSyncRunning) {
-      drainDynamicSync();
-    }
-  });
-}
+const regexSupport = new Map(); // Only a cache: safe to lose when the worker restarts
 
-async function drainDynamicSync() {
-  dynamicSyncRunning = true;
-  try {
-    while (dynamicSyncPending) {
-      dynamicSyncPending = false;
-      const waiters = dynamicSyncWaiters;
-      dynamicSyncWaiters = [];
-      try {
-        const nowMs = Date.now();
-        const config = await getConfig();
-        const blockedBase = chrome.runtime.getURL('src/blocked/blocked.html');
-        const nextRules = compileDynamicRules(config, blockedBase, nowMs);
-        const existingRules = await chrome.declarativeNetRequest.getDynamicRules();
-
-        if (!rulesEqual(existingRules, nextRules)) {
-          await chrome.declarativeNetRequest.updateDynamicRules({
-            removeRuleIds: existingRules.map((r) => r.id),
-            addRules: nextRules
-          });
-        }
-        for (const w of waiters) w.resolve(config);
-      } catch (err) {
-        for (const w of waiters) w.reject(err);
-      }
+async function findUnsupportedRegexes(rules) {
+  const unsupported = new Set();
+  for (const { condition } of rules) {
+    const regex = condition.regexFilter;
+    if (!regex) continue;
+    if (!regexSupport.has(regex)) {
+      const { isSupported } = await chrome.declarativeNetRequest.isRegexSupported({
+        regex,
+        isCaseSensitive: false
+      });
+      regexSupport.set(regex, isSupported);
     }
-  } finally {
-    dynamicSyncRunning = false;
+    if (!regexSupport.get(regex)) unsupported.add(regex);
   }
+  return unsupported;
 }
 
-/**
- * Coalesced single-flight session DNR rule synchronizer (emergency passes).
- */
-async function syncSessionRulesSerialized() {
-  return new Promise((resolve, reject) => {
-    sessionSyncWaiters.push({ resolve, reject });
-    sessionSyncPending = true;
-    if (!sessionSyncRunning) {
-      drainSessionSync();
-    }
-  });
-}
-
-async function drainSessionSync() {
-  sessionSyncRunning = true;
-  try {
-    while (sessionSyncPending) {
-      sessionSyncPending = false;
-      const waiters = sessionSyncWaiters;
-      sessionSyncWaiters = [];
-      try {
-        const nowMs = Date.now();
-        const [config, sessionState] = await Promise.all([getConfig(), getSessionState(nowMs)]);
-        const modes = getEffectiveModes(config, nowMs);
-        const nextRules = compileSessionPassRules(sessionState.passes, nowMs, modes.sessionLocked);
-        const existingRules = await chrome.declarativeNetRequest.getSessionRules();
-
-        if (!rulesEqual(existingRules, nextRules)) {
-          await chrome.declarativeNetRequest.updateSessionRules({
-            removeRuleIds: existingRules.map((r) => r.id),
-            addRules: nextRules
-          });
-        }
-        for (const w of waiters) w.resolve(sessionState);
-      } catch (err) {
-        for (const w of waiters) w.reject(err);
-      }
-    }
-  } finally {
-    sessionSyncRunning = false;
-  }
-}
-
-async function syncAllRules() {
-  const [config, sessionState] = await Promise.all([
-    syncDynamicRulesSerialized(),
-    syncSessionRulesSerialized()
+async function writeRules() {
+  const nowMs = Date.now();
+  const [config, sessionState, currentDynamic, currentSession] = await Promise.all([
+    getConfig(),
+    getSessionState(nowMs),
+    chrome.declarativeNetRequest.getDynamicRules(),
+    chrome.declarativeNetRequest.getSessionRules()
   ]);
-  return { config, sessionState };
+
+  const blockedBase = chrome.runtime.getURL('src/blocked/blocked.html');
+  let dynamicRules = compileDynamicRules(config, blockedBase, nowMs);
+  const unsupported = await findUnsupportedRegexes(dynamicRules);
+  if (unsupported.size > 0) {
+    dynamicRules = compileDynamicRules(config, blockedBase, nowMs, unsupported);
+  }
+  if (!rulesEqual(currentDynamic, dynamicRules)) {
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: currentDynamic.map((r) => r.id),
+      addRules: dynamicRules
+    });
+  }
+
+  const { passesDisabled } = getEffectiveModes(config, nowMs);
+  const passRules = compileSessionPassRules(sessionState.passes, nowMs, passesDisabled);
+  if (!rulesEqual(currentSession, passRules)) {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: currentSession.map((r) => r.id),
+      addRules: passRules
+    });
+  }
 }
 
-async function updateBadge(configArg = null, nowMs = Date.now()) {
-  const config = configArg || (await getConfig());
+let activeSync = Promise.resolve();
+let queuedSync = null;
+
+/** Brings Chrome's rules in line with the config. Runs one at a time and never rejects. */
+function syncRules() {
+  // A sync that hasn't started yet will read the newest config, so later callers can share it
+  queuedSync ??= runSyncAfter(activeSync);
+  return queuedSync;
+}
+
+async function runSyncAfter(previous) {
+  await previous;
+  activeSync = queuedSync;
+  queuedSync = null;
+  try {
+    await writeRules();
+  } catch (err) {
+    // Callers still sweep open tabs, and the next minute tick tries again
+    console.error('[Still] rule sync error:', err);
+  }
+}
+
+async function updateBadge(config, nowMs = Date.now()) {
   const modes = getEffectiveModes(config, nowMs);
 
   if (modes.snoozed) {
     const mins = Math.max(1, Math.ceil(modes.snoozeRemainingMs / 60000));
     await chrome.action.setBadgeText({ text: `${mins}m` });
-    await chrome.action.setBadgeBackgroundColor({ color: '#8a6d3b' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#5c625e' });
     await chrome.action.setTitle({ title: `Still: snoozed, ${mins} min left` });
     return;
   }
 
   if (modes.activeSession) {
-    const mins = Math.max(1, Math.ceil(modes.sessionRemainingMs / 60000));
+    const { onBreak, part, parts, phaseEndsAt } = modes.phase;
+    const mins = Math.max(1, Math.ceil((phaseEndsAt - nowMs) / 60000));
+    const name = onBreak ? 'break' : parts > 1 ? `focus ${part} of ${parts}` : 'study session';
+    const suffix = modes.sessionStrict ? ' (strict)' : modes.sessionLocked ? ' (locked)' : '';
     await chrome.action.setBadgeText({ text: `${mins}m` });
-    await chrome.action.setBadgeBackgroundColor({ color: '#2e6da4' });
-    await chrome.action.setTitle({
-      title: `Still: focus timer, ${mins} min left${modes.sessionLocked ? ' (locked)' : ''}`
-    });
+    await chrome.action.setBadgeBackgroundColor({ color: onBreak ? '#1d7a50' : '#ffc91f' });
+    await chrome.action.setTitle({ title: `Still: ${name}, ${mins} min left${suffix}` });
     return;
   }
 
   if (modes.blockingActive && modes.pauseAllActive) {
     await chrome.action.setBadgeText({ text: 'ON' });
-    await chrome.action.setBadgeBackgroundColor({ color: '#2e6da4' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#ffc91f' });
     await chrome.action.setTitle({ title: 'Still: blocking, and pausing every website' });
     return;
   }
 
   if (modes.blockingActive) {
     await chrome.action.setBadgeText({ text: 'ON' });
-    await chrome.action.setBadgeBackgroundColor({ color: '#2e6da4' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#ffc91f' });
     await chrome.action.setTitle({ title: 'Still: blocking is on' });
     return;
   }
 
   if (modes.pauseAllActive) {
     await chrome.action.setBadgeText({ text: 'II' });
-    await chrome.action.setBadgeBackgroundColor({ color: '#8a6d3b' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#5c625e' });
     await chrome.action.setTitle({ title: 'Still: pausing every website' });
     return;
   }
@@ -245,22 +278,29 @@ async function updateBadge(configArg = null, nowMs = Date.now()) {
   await chrome.action.setTitle({ title: 'Still' });
 }
 
+/** Messages a tab, but gives up on one that can't answer, such as a tab showing an alert. */
+async function sendToTab(tabId, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Tab did not answer')), TAB_REPLY_MS);
+  });
+  try {
+    await Promise.race([chrome.tabs.sendMessage(tabId, message), timeout]);
+    return true;
+  } catch {
+    return false; // No content script there, or no answer
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
- * Redirects a tab to blocked.html using window.location.replace via the content
- * script when possible so clicking "Go Back" never bounces back into the blocked URL.
+ * Redirects a tab to blocked.html. The content script does it when it can, with
+ * location.replace, so "Go back" never bounces back into the blocked page.
  */
 async function redirectTabToBlocked(tabId, targetUrl) {
   const blockedPageUrl = getBlockedPageUrl(targetUrl);
-  try {
-    await chrome.tabs.sendMessage(tabId, {
-      type: 'STILL_REDIRECT_BLOCKED',
-      blockedPageUrl
-    });
-    return;
-  } catch {
-    // Content script unavailable (e.g., discarded or still loading tab)
-  }
-
+  if (await sendToTab(tabId, { type: 'STILL_REDIRECT_BLOCKED', blockedPageUrl })) return;
   try {
     await chrome.tabs.update(tabId, { url: blockedPageUrl });
   } catch {
@@ -269,39 +309,33 @@ async function redirectTabToBlocked(tabId, targetUrl) {
 }
 
 async function broadcastStateChanged() {
-  try {
-    const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] });
-    for (const tab of tabs) {
-      if (!tab.id) continue;
-      try {
-        await chrome.tabs.sendMessage(tab.id, { type: 'STILL_STATE_CHANGED' });
-      } catch {
-        // Ignore tabs without active content script
-      }
-    }
-  } catch {
-    // Ignore query failures
-  }
+  const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] });
+  await Promise.all(tabs.map((tab) => sendToTab(tab.id, { type: 'STILL_STATE_CHANGED' })));
 }
 
-/**
- * Redirects any already-open tabs matching a newly active hard-block rule (Decision D5).
- */
+/** Redirects any open tab that is blocked right now. */
 async function sweepOpenTabsForBlocking(nowMs = Date.now()) {
   const [config, sessionState] = await Promise.all([getConfig(), getSessionState(nowMs)]);
+  if (!getEffectiveModes(config, nowMs).blockingActive) return;
+
+  const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] });
+  await Promise.all(
+    tabs
+      .filter((tab) => evaluateUrl(tab.url, config, sessionState, nowMs, tab.id).decision === 'block')
+      .map((tab) => redirectTabToBlocked(tab.id, tab.url))
+  );
+}
+
+/** Puts a saved config into effect everywhere: rules, badge and open tabs. */
+async function applyConfig(config, nowMs = Date.now()) {
   const modes = getEffectiveModes(config, nowMs);
-  if (!modes.blockingActive) return;
-
-  const tabs = await chrome.tabs.query({});
-  for (const tab of tabs) {
-    if (!tab.id || !tab.url) continue;
-    if (!tab.url.startsWith('http://') && !tab.url.startsWith('https://')) continue;
-
-    const evaluation = evaluateUrl(tab.url, config, sessionState, nowMs, tab.id);
-    if (evaluation.decision === 'block') {
-      await redirectTabToBlocked(tab.id, tab.url);
-    }
-  }
+  await ensureTickerAlarm();
+  await syncRules();
+  await updateBadge(config, nowMs);
+  await setLastModes(modes);
+  await sweepOpenTabsForBlocking(nowMs);
+  await broadcastStateChanged();
+  return { ok: true, config, modes };
 }
 
 async function handleSpaNavigation(details) {
@@ -317,14 +351,7 @@ async function handleSpaNavigation(details) {
     return;
   }
 
-  try {
-    await chrome.tabs.sendMessage(details.tabId, {
-      type: 'STILL_URL_CHANGED',
-      url: details.url
-    });
-  } catch {
-    // Ignore if content script not ready
-  }
+  await sendToTab(details.tabId, { type: 'STILL_URL_CHANGED' });
 }
 
 function pickPrompt(visitCount = 1) {
@@ -333,62 +360,10 @@ function pickPrompt(visitCount = 1) {
 }
 
 /**
- * Checks whether a normalized pattern could weaken any currently active block rule.
- */
-function wouldPatternWeakenActiveBlocks(pattern, config) {
-  const patDomain = pattern.split('/')[0];
-
-  // Check if the pattern itself is blocked
-  const direct = evaluateUrl(`https://${pattern}`, config, {}, Date.now());
-  if (direct.decision === 'block') return true;
-
-  // Check enabled block categories for subdomains covered by pattern (e.g. whatsapp.com covers web.whatsapp.com)
-  for (const [catId, catDef] of Object.entries(CATEGORY_CATALOG)) {
-    const catCfg = config.categories?.[catId];
-    if (!catCfg?.enabled || catCfg.action !== 'block') continue;
-    const disabled = new Set(catCfg.disabledDomains || []);
-    for (const dom of catDef.domains) {
-      if (!disabled.has(dom) && (domainMatches(dom, patDomain) || domainMatches(patDomain, dom))) {
-        return true;
-      }
-    }
-  }
-
-  // Check enabled subpath rules if pattern specifies a path matching them
-  if (pattern.includes('/')) {
-    for (const rule of Object.values(config.subpathRules || {})) {
-      if (!rule?.enabled || rule.action !== 'block') continue;
-      const pats = Array.isArray(rule.patterns) ? rule.patterns : [rule.pattern];
-      for (const p of pats) {
-        if (p && (pattern === p || pattern.startsWith(`${p}/`) || p.startsWith(`${pattern}/`))) {
-          return true;
-        }
-      }
-    }
-  }
-
-  // Check custom block rules
-  for (const r of config.customRules || []) {
-    if (r.action !== 'block') continue;
-    const rDom = r.pattern.split('/')[0];
-    if (!pattern.includes('/') && !r.pattern.includes('/')) {
-      if (domainMatches(rDom, patDomain) || domainMatches(patDomain, rDom)) return true;
-    } else if (pattern.includes('/') && r.pattern.includes('/')) {
-      if (pattern === r.pattern || pattern.startsWith(`${r.pattern}/`)) return true;
-    }
-  }
-
-  return false;
-}
-
-/**
- * Validates that a config update does not weaken blocking rules while a Locked Focus Session is active.
+ * Validates that a config update does not weaken blocking rules while a locked session is running.
  */
 function doesConfigWeakenLockedBlocking(prevCfg, nextCfg) {
-  // 1. Cannot downgrade strictness or turn off blocking
-  if (!nextCfg.blocking.enabled) return true;
-
-  // 2. Cannot disable or downgrade any currently-blocking category, nor add new disabledDomains to it
+  // 1. Cannot disable or downgrade any currently-blocking category, nor add new disabledDomains to it
   for (const catId of Object.keys(CATEGORY_CATALOG)) {
     const prevCat = prevCfg.categories?.[catId];
     const nextCat = nextCfg.categories?.[catId];
@@ -401,7 +376,7 @@ function doesConfigWeakenLockedBlocking(prevCfg, nextCfg) {
     }
   }
 
-  // 3. Cannot disable any currently-enabled block subpath preset
+  // 2. Cannot disable any currently-enabled block subpath preset
   for (const [key, prevSub] of Object.entries(prevCfg.subpathRules || {})) {
     if (prevSub?.enabled && prevSub.action === 'block') {
       const nextSub = nextCfg.subpathRules?.[key];
@@ -409,7 +384,7 @@ function doesConfigWeakenLockedBlocking(prevCfg, nextCfg) {
     }
   }
 
-  // 4. Cannot remove or downgrade existing custom block rules
+  // 3. Cannot remove or downgrade existing custom block rules
   const nextCustomMap = new Map((nextCfg.customRules || []).map((r) => [r.pattern, r.action]));
   for (const prevRule of prevCfg.customRules || []) {
     if (prevRule.action === 'block' && nextCustomMap.get(prevRule.pattern) !== 'block') {
@@ -417,24 +392,30 @@ function doesConfigWeakenLockedBlocking(prevCfg, nextCfg) {
     }
   }
 
-  // 5. Cannot add new allow/pause custom rules that weaken currently blocked domains/paths
+  // 4. Cannot add an allow or pause rule anywhere on a blocked domain. Working out which
+  // paths would be safe is easy to get wrong, and it can wait until the session ends.
   const prevCustomMap = new Map((prevCfg.customRules || []).map((r) => [r.pattern, r.action]));
-  for (const nextRule of nextCfg.customRules || []) {
-    if (
-      (nextRule.action === 'allow' || nextRule.action === 'pause') &&
-      prevCustomMap.get(nextRule.pattern) !== nextRule.action &&
-      wouldPatternWeakenActiveBlocks(nextRule.pattern, prevCfg)
-    ) {
-      return true;
-    }
-  }
-
-  return false;
+  return nextCfg.customRules.some(
+    ({ pattern, action }) =>
+      action !== 'block' &&
+      prevCustomMap.get(pattern) !== action &&
+      overlapsBlockedSite(pattern, prevCfg, { includePaths: true })
+  );
 }
 
 async function reconcileTimersAndRules(alarmName = null) {
+  if (alarmName === SESSION_PHASE_ALARM) {
+    // Alarms can fire slightly early. Wait it out, or the old phase would be applied again.
+    const phase = getSessionPhase((await getConfig()).session);
+    const early = phase ? phase.phaseEndsAt - Date.now() : 0;
+    if (early > 0 && early <= EARLY_SKEW_MS) {
+      await new Promise((resolve) => setTimeout(resolve, early + 5));
+    }
+  }
+
   const nowMs = Date.now();
   let snoozeJustEnded = false;
+  let sessionJustEnded = false;
   let shouldAwardFocusMinute = false;
 
   const updated = await updateConfig((cfg) => {
@@ -443,14 +424,9 @@ async function reconcileTimersAndRules(alarmName = null) {
     // Check active Focus Session expiration (tolerate small early-fire alarm skew)
     if (cfg.session.active && cfg.session.endsAt) {
       if (nowMs + EARLY_SKEW_MS >= cfg.session.endsAt) {
-        cfg.session = {
-          active: false,
-          startedAt: null,
-          endsAt: null,
-          durationMinutes: 0,
-          locked: false
-        };
-      } else if (alarmName === TICK_ALARM && !modesBefore.snoozed) {
+        cfg.session = createIdleSession();
+        sessionJustEnded = true;
+      } else if (alarmName === TICK_ALARM && !modesBefore.snoozed && !modesBefore.onBreak) {
         shouldAwardFocusMinute = true;
       }
     }
@@ -468,16 +444,34 @@ async function reconcileTimersAndRules(alarmName = null) {
     await recordStatEvent('focusedMinutes', '', 1, nowMs);
   }
 
-  await syncAllRules();
+  await syncRules();
   await updateBadge(updated, nowMs);
 
   const modesAfter = getEffectiveModes(updated, nowMs);
-  const wasBlocking = await getLastBlockingActive();
-  await setLastBlockingActive(modesAfter.blockingActive);
+  // The minute tick only repairs a missing alarm. Replacing one that is due would lose its notification.
+  const phaseAlarmMissing = modesAfter.activeSession && !(await chrome.alarms.get(SESSION_PHASE_ALARM));
+  if (alarmName !== TICK_ALARM || sessionJustEnded || phaseAlarmMissing) {
+    await scheduleSessionAlarms(updated.session, nowMs);
+  }
 
-  if (snoozeJustEnded || (!wasBlocking && modesAfter.blockingActive)) {
-    await sweepOpenTabsForBlocking(nowMs);
+  // Every time, not only when blocking starts: someone may have refused to leave a page
+  await sweepOpenTabsForBlocking(nowMs);
+
+  const lastModes = await getLastModes();
+  await setLastModes(modesAfter);
+  if (
+    snoozeJustEnded ||
+    sessionJustEnded ||
+    lastModes.blockingActive !== modesAfter.blockingActive ||
+    lastModes.pauseAllActive !== modesAfter.pauseAllActive
+  ) {
     await broadcastStateChanged();
+  }
+
+  if (sessionJustEnded) {
+    await notify('Study session finished', 'Well done.');
+  } else if (alarmName === SESSION_PHASE_ALARM) {
+    await notifyPhase(updated.session, modesAfter);
   }
 }
 
@@ -499,64 +493,53 @@ async function closeOrResetTab(tabId) {
 async function handleSetSiteRule(rawPattern, action, sender) {
   const trusted = isTrustedExtensionPage(sender);
   const nowMs = Date.now();
-  const current = await getConfig();
-  const modes = getEffectiveModes(current, nowMs);
-
-  let pattern;
-  if (trusted) {
-    pattern = normalizePattern(rawPattern);
-  } else {
-    // Content scripts may ONLY request 'allow' for their own tab's domainKey
-    if (action !== 'allow') {
-      return { ok: false, error: 'Unauthorized action' };
-    }
-    const parsedTab = parseTargetUrl(sender?.tab?.url || '');
-    if (!parsedTab) return { ok: false, error: 'Invalid tab context' };
-    pattern = normalizePattern(parsedTab.domainKey);
-    if (current.blocking.strictness === 'friction') {
-      return { ok: false, error: 'Use the toolbar popup to allow this site.' };
-    }
-  }
-
-  if (!pattern) return { ok: false, error: 'Invalid site address' };
-  if (!['allow', 'pause', 'block', 'clear'].includes(action)) {
+  if (!['allow', 'pause', 'block'].includes(action)) {
     return { ok: false, error: 'Invalid action' };
   }
-
-  // Strictly protect Locked Focus Sessions against allow, pause, or clear loosening
-  if (modes.sessionLocked && (action === 'allow' || action === 'pause' || action === 'clear')) {
-    if (wouldPatternWeakenActiveBlocks(pattern, current)) {
-      return { ok: false, error: 'The timer is locked until it ends.' };
-    }
+  // The pause screen may only allow the site it is on
+  if (!trusted && action !== 'allow') {
+    return { ok: false, error: 'Unauthorized action' };
   }
-
-  // For content script 'allow', also never allow bypassing an active hard block
-  if (!trusted && wouldPatternWeakenActiveBlocks(pattern, current)) {
-    return { ok: false, error: 'Cannot allow a blocked site from the pause overlay.' };
-  }
+  const pattern = normalizePattern(
+    trusted ? rawPattern : parseTargetUrl(sender.tab?.url || '')?.domainKey
+  );
+  if (!pattern) return { ok: false, error: 'Invalid site address' };
 
   const updated = await updateConfig((cfg) => {
-    cfg.customRules = (cfg.customRules || []).filter((r) => r.pattern !== pattern);
-    if (action !== 'clear') {
-      cfg.customRules.unshift({
-        id: `rule-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        pattern,
-        action
-      });
+    const modes = getEffectiveModes(cfg, nowMs);
+    const rules = getActiveRules(cfg, modes);
+    const site = parseTargetUrl(`https://${pattern}`);
+    const isBlocked = findMatchedRule(site, rules)?.action === 'block';
+
+    if (action !== 'block') {
+      if (modes.sessionLocked && (isBlocked || overlapsBlockedSite(pattern, rules, { includePaths: true }))) {
+        throw new RejectedChange('The session is locked until it ends.');
+      }
+      if (modes.neverOpen && isBlocked) {
+        throw new RejectedChange('Blocked sites are set to never open. Change this in Settings.');
+      }
     }
+    if (!trusted) {
+      if (cfg.blocking.strictness === 'friction') {
+        throw new RejectedChange('Use the toolbar popup to allow this site.');
+      }
+      if (isBlocked || overlapsBlockedSite(pattern, rules, { includePaths: false })) {
+        throw new RejectedChange('Part of this site is blocked, so it can only be allowed in Settings.');
+      }
+    }
+
+    cfg.customRules = cfg.customRules.filter((r) => r.pattern !== pattern);
+    if (cfg.customRules.length >= MAX_CUSTOM_RULES) {
+      throw new RejectedChange(`You can add up to ${MAX_CUSTOM_RULES} sites. Remove one first.`);
+    }
+    cfg.customRules.unshift({
+      id: `rule-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      pattern,
+      action
+    });
     return cfg;
   });
-
-  await ensureTickerAlarm();
-  await syncAllRules();
-  await updateBadge(updated, nowMs);
-
-  if (action === 'block' || action === 'clear') {
-    await sweepOpenTabsForBlocking(nowMs);
-  }
-  await broadcastStateChanged();
-
-  return { ok: true, config: updated, modes: getEffectiveModes(updated, nowMs) };
+  return applyConfig(updated, nowMs);
 }
 
 async function handleMessage(message, sender) {
@@ -580,18 +563,11 @@ async function handleMessage(message, sender) {
       const modes = getEffectiveModes(config, nowMs);
 
       let targetUrl = typeof message.url === 'string' ? message.url : '';
-      let fromBlockedTab = false;
       if (!targetUrl && !fromBlockedPage) {
         try {
           const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
           const rawTabUrl = activeTab?.url || '';
-          const extracted = extractTargetFromBlockedPage(rawTabUrl);
-          if (extracted) {
-            targetUrl = extracted;
-            fromBlockedTab = true;
-          } else {
-            targetUrl = rawTabUrl;
-          }
+          targetUrl = extractTargetFromBlockedPage(rawTabUrl) || rawTabUrl;
         } catch {
           targetUrl = '';
         }
@@ -599,7 +575,7 @@ async function handleMessage(message, sender) {
 
       const siteState = getSiteRuleState(targetUrl, config, modes, nowMs);
       const evaluation = targetUrl ? evaluateUrl(targetUrl, config, sessionState, nowMs) : null;
-      return { ok: true, config, modes, todayStats, sessionState, siteState, evaluation, fromBlockedTab };
+      return { ok: true, config, modes, todayStats, siteState, evaluation };
     }
 
     case 'EVALUATE_URL': {
@@ -632,10 +608,7 @@ async function handleMessage(message, sender) {
         evaluation,
         theme: config.theme,
         pauseConfig: config.pause,
-        strictness: config.blocking.strictness,
-        sessionLocked: modes.sessionLocked,
         canQuickAllow: !modes.sessionLocked && config.blocking.strictness !== 'friction',
-        mantra: config.blocking.mantra,
         prompt: pickPrompt(evaluation.visitCountInHour || 1),
         todayResisted: (todayStats.resisted || 0) + (todayStats.blocked || 0),
         blockedPageUrl: evaluation.decision === 'block' ? getBlockedPageUrl(url) : ''
@@ -650,7 +623,10 @@ async function handleMessage(message, sender) {
       if (requestedType === 'block') {
         if (!fromBlockedPage) return { ok: false, error: 'Unauthorized' };
         if (modes.sessionLocked) {
-          return { ok: false, error: 'The timer is locked until it ends.' };
+          return { ok: false, error: 'The session is locked until it ends.' };
+        }
+        if (modes.neverOpen) {
+          return { ok: false, error: 'Blocked sites are set to never open.' };
         }
 
         const targetUrl = typeof message.targetUrl === 'string' ? message.targetUrl : '';
@@ -668,10 +644,10 @@ async function handleMessage(message, sender) {
         }
 
         const safeDurationMs = 5 * 60 * 1000;
-        const pass = await grantDomainPass(domainKey, safeDurationMs, 'block', '', nowMs);
+        const pass = await grantDomainPass(domainKey, safeDurationMs, 'block', nowMs);
         await recordHourlyVisit(domainKey, nowMs);
         await recordStatEvent('continued', domainKey, 1, nowMs);
-        await syncSessionRulesSerialized();
+        await syncRules();
         await chrome.alarms.create(`${PASS_EXPIRE_PREFIX}${domainKey}`, { when: pass.expiresAt });
         await broadcastStateChanged();
         return { ok: true, pass };
@@ -693,13 +669,7 @@ async function handleMessage(message, sender) {
         60_000,
         Math.min(60 * 60_000, Number(message.durationMs) || 300_000)
       );
-      const pass = await grantDomainPass(
-        domainKey,
-        safeDurationMs,
-        'pause',
-        String(message.intention || ''),
-        nowMs
-      );
+      const pass = await grantDomainPass(domainKey, safeDurationMs, 'pause', nowMs);
       await recordHourlyVisit(domainKey, nowMs);
       await recordStatEvent('continued', domainKey, 1, nowMs);
       await broadcastStateChanged();
@@ -784,95 +754,62 @@ async function handleMessage(message, sender) {
     case 'START_SESSION': {
       if (!trusted) return { ok: false, error: 'Unauthorized' };
 
-      const current = await getConfig();
-      const modes = getEffectiveModes(current, nowMs);
-      if (modes.sessionLocked) {
-        return { ok: false, error: 'A locked timer is already running.' };
-      }
-
-      const durationMinutes = Math.max(1, Math.min(480, Math.round(Number(message.durationMinutes) || 25)));
-      const locked = Boolean(message.locked);
-      const endsAt = nowMs + durationMinutes * 60_000;
-
-      if (locked) {
-        await revokeAllBlockPasses(nowMs);
-      }
+      const plan = sanitizeStudyPlan(message);
+      const breakMinutes = plan.parts > 1 ? plan.breakMinutes : 0;
+      const strict = plan.mode === 'strict';
+      const locked = strict || plan.mode === 'locked';
 
       const updated = await updateConfig((cfg) => {
+        if (getEffectiveModes(cfg, nowMs).sessionLocked) {
+          throw new RejectedChange('A locked session is already running.');
+        }
         cfg.snoozeUntil = null;
-        cfg.blocking.enabled = true;
+        cfg.study = plan;
         cfg.session = {
           active: true,
           startedAt: nowMs,
-          endsAt,
-          durationMinutes,
-          locked
+          endsAt: computeSessionEnd(nowMs, plan.minutes, plan.parts, breakMinutes),
+          durationMinutes: plan.minutes,
+          parts: plan.parts,
+          breakMinutes,
+          locked,
+          strict
         };
         return cfg;
       });
-
-      await ensureTickerAlarm();
-      await chrome.alarms.create(SESSION_END_ALARM, { when: endsAt });
-      await syncAllRules();
-      await updateBadge(updated, nowMs);
-      await setLastBlockingActive(true);
-      await sweepOpenTabsForBlocking(nowMs);
-      await broadcastStateChanged();
-      return { ok: true, config: updated, modes: getEffectiveModes(updated, nowMs) };
+      if (locked) await revokeAllBlockPasses(nowMs);
+      await scheduleSessionAlarms(updated.session, nowMs);
+      return applyConfig(updated, nowMs);
     }
 
     case 'END_SESSION': {
       if (!trusted) return { ok: false, error: 'Unauthorized' };
 
-      const current = await getConfig();
-      const modes = getEffectiveModes(current, nowMs);
-      if (modes.sessionLocked) {
-        return { ok: false, error: "A locked timer can't be ended early." };
-      }
-
       const updated = await updateConfig((cfg) => {
-        cfg.session = {
-          active: false,
-          startedAt: null,
-          endsAt: null,
-          durationMinutes: 0,
-          locked: false
-        };
+        if (getEffectiveModes(cfg, nowMs).sessionLocked) {
+          throw new RejectedChange("A locked session can't be ended early.");
+        }
+        cfg.session = createIdleSession();
         return cfg;
       });
-
-      await chrome.alarms.clear(SESSION_END_ALARM);
-      await syncAllRules();
-      await updateBadge(updated, nowMs);
-      await setLastBlockingActive(getEffectiveModes(updated, nowMs).blockingActive);
-      await broadcastStateChanged();
-      return { ok: true, config: updated, modes: getEffectiveModes(updated, nowMs) };
+      await scheduleSessionAlarms(updated.session, nowMs);
+      return applyConfig(updated, nowMs);
     }
 
     case 'SNOOZE': {
       if (!trusted) return { ok: false, error: 'Unauthorized' };
 
-      const current = await getConfig();
-      const modes = getEffectiveModes(current, nowMs);
-      if (modes.sessionLocked) {
-        return { ok: false, error: "You can't snooze a locked timer." };
-      }
-
       const minutes = Math.max(1, Math.min(60, Number(message.minutes) || 5));
       const snoozeUntil = nowMs + minutes * 60_000;
-
       const updated = await updateConfig((cfg) => {
+        const modes = getEffectiveModes(cfg, nowMs);
+        if (modes.sessionLocked) throw new RejectedChange("You can't snooze a locked session.");
+        if (modes.neverOpen) throw new RejectedChange('Blocked sites are set to never open.');
         cfg.snoozeUntil = snoozeUntil;
         return cfg;
       });
-
-      await ensureTickerAlarm();
       await chrome.alarms.create(SNOOZE_END_ALARM, { when: snoozeUntil });
-      await syncAllRules();
-      await updateBadge(updated, nowMs);
-      await setLastBlockingActive(false);
-      await broadcastStateChanged();
-      return { ok: true, config: updated, modes: getEffectiveModes(updated, nowMs) };
+      return applyConfig(updated, nowMs);
     }
 
     case 'CANCEL_SNOOZE': {
@@ -882,50 +819,46 @@ async function handleMessage(message, sender) {
         cfg.snoozeUntil = null;
         return cfg;
       });
-
       await chrome.alarms.clear(SNOOZE_END_ALARM);
-      await syncAllRules();
-      await updateBadge(updated, nowMs);
-      const nextModes = getEffectiveModes(updated, nowMs);
-      await setLastBlockingActive(nextModes.blockingActive);
-      await sweepOpenTabsForBlocking(nowMs);
-      await broadcastStateChanged();
-      return { ok: true, config: updated, modes: nextModes };
+      return applyConfig(updated, nowMs);
+    }
+
+    // The popup's switches. They name only what changes, so an old popup can't undo newer settings.
+    case 'SET_SWITCHES': {
+      if (!trusted) return { ok: false, error: 'Unauthorized' };
+
+      const updated = await updateConfig((cfg) => {
+        const modes = getEffectiveModes(cfg, nowMs);
+        if (typeof message.blocking === 'boolean') {
+          if (!message.blocking && modes.sessionLocked) {
+            throw new RejectedChange('The session is locked until it ends.');
+          }
+          if (!message.blocking && modes.neverOpen) {
+            throw new RejectedChange('Blocked sites are set to never open. Change this in Settings.');
+          }
+          cfg.blocking.enabled = message.blocking;
+          if (message.blocking) cfg.snoozeUntil = null;
+        }
+        if (typeof message.pause === 'boolean') {
+          cfg.pause.enabled = message.pause;
+          if (message.pause) cfg.snoozeUntil = null;
+        }
+        if (typeof message.pauseAll === 'boolean') cfg.pause.pauseAllWebsites = message.pauseAll;
+        return cfg;
+      });
+      if (!updated.snoozeUntil) await chrome.alarms.clear(SNOOZE_END_ALARM);
+      return applyConfig(updated, nowMs);
     }
 
     case 'UPDATE_CONFIG': {
       if (!trusted) return { ok: false, error: 'Unauthorized' };
-
-      const current = await getConfig();
-      const modes = getEffectiveModes(current, nowMs);
-      const nextRaw = message.config;
-      if (!nextRaw || typeof nextRaw !== 'object') {
+      if (!message.config || typeof message.config !== 'object') {
         return { ok: false, error: 'Missing config payload' };
       }
 
-      const candidate = saveConfigPreviewSanitized(nextRaw, current, modes);
-      if (!candidate.ok) {
-        return candidate;
-      }
-
-      const saved = await saveConfig(candidate.config);
-      if (!saved.session.active) {
-        await chrome.alarms.clear(SESSION_END_ALARM);
-      }
-      if (!saved.snoozeUntil) {
-        await chrome.alarms.clear(SNOOZE_END_ALARM);
-      }
-      await ensureTickerAlarm();
-      await syncAllRules();
-      await updateBadge(saved, nowMs);
-
-      const nextModes = getEffectiveModes(saved, nowMs);
-      await setLastBlockingActive(nextModes.blockingActive);
-      if (nextModes.blockingActive) {
-        await sweepOpenTabsForBlocking(nowMs);
-      }
-      await broadcastStateChanged();
-      return { ok: true, config: saved, modes: nextModes };
+      const updated = await updateConfig((cfg) => checkConfigUpdate(message.config, cfg, nowMs));
+      if (!updated.snoozeUntil) await chrome.alarms.clear(SNOOZE_END_ALARM);
+      return applyConfig(updated, nowMs);
     }
 
     case 'CLEAR_STATS': {
@@ -947,24 +880,23 @@ async function handleMessage(message, sender) {
   }
 }
 
-function saveConfigPreviewSanitized(nextRaw, current, modes) {
+/** Returns the config a settings change may save, or throws if a locked session forbids it. */
+function checkConfigUpdate(nextRaw, current, nowMs) {
+  const modes = getEffectiveModes(current, nowMs);
   const next = mergeConfig(nextRaw);
+  // Only START_SESSION and END_SESSION change the session, so a stale page or an old backup can't
+  next.session = current.session;
+  if (next.blocking.strictness === 'strict') next.snoozeUntil = null;
 
   if (modes.sessionLocked) {
-    next.session = current.session;
     next.snoozeUntil = null;
-    next.blocking.enabled = true;
+    next.blocking.enabled = current.blocking.enabled || next.blocking.enabled;
     next.blocking.strictness = current.blocking.strictness;
-
-    if (doesConfigWeakenLockedBlocking(current, next)) {
-      return {
-        ok: false,
-        error: "You can't loosen blocking while a locked timer is running."
-      };
+    if (doesConfigWeakenLockedBlocking(getActiveRules(current, modes), getActiveRules(next, modes))) {
+      throw new RejectedChange("You can't loosen blocking while a locked session is running.");
     }
   }
-
-  return { ok: true, config: next };
+  return next;
 }
 
 // ============================================================================
@@ -974,10 +906,7 @@ function saveConfigPreviewSanitized(nextRaw, current, modes) {
 chrome.runtime.onInstalled.addListener(async (details) => {
   try {
     const { config, isFreshInstall } = await initializeConfigIfMissing();
-    await ensureTickerAlarm();
-    await syncAllRules();
-    await updateBadge(config);
-    await setLastBlockingActive(getEffectiveModes(config).blockingActive);
+    await applyConfig(config);
 
     if (details.reason === 'install' && isFreshInstall && !config.onboarded) {
       await chrome.tabs.create({
@@ -995,20 +924,6 @@ chrome.runtime.onStartup.addListener(async () => {
     await reconcileTimersAndRules(null);
   } catch (err) {
     console.error('[Still] onStartup error:', err);
-  }
-});
-
-// React to external storage edits (serialized through coalesced single-flight queues)
-chrome.storage.onChanged.addListener(async (changes, areaName) => {
-  try {
-    if (areaName === 'local' && changes.config) {
-      const { config } = await syncAllRules();
-      await updateBadge(config);
-    } else if (areaName === 'session' && changes.passes) {
-      await syncSessionRulesSerialized();
-    }
-  } catch (err) {
-    console.error('[Still] storage.onChanged error:', err);
   }
 });
 
@@ -1044,6 +959,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     if (
       alarm.name === TICK_ALARM ||
       alarm.name === SESSION_END_ALARM ||
+      alarm.name === SESSION_PHASE_ALARM ||
       alarm.name === SNOOZE_END_ALARM
     ) {
       await reconcileTimersAndRules(alarm.name);
@@ -1063,7 +979,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 
       // Advance clock past tiny early skew if needed when compiling & sweeping
       const effectiveNow = Math.max(nowMs, (remainingPass?.expiresAt || nowMs) + 1);
-      await syncSessionRulesSerialized();
+      await syncRules();
       await sweepOpenTabsForBlocking(effectiveNow);
       await broadcastStateChanged();
     }
@@ -1075,55 +991,29 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 chrome.commands.onCommand.addListener(async (command) => {
   try {
     const nowMs = Date.now();
-    const current = await getConfig();
-    const modes = getEffectiveModes(current, nowMs);
-
     if (command === 'toggle-blocking') {
-      if (modes.sessionLocked) return;
-
-      const turningOff = modes.blockingActive;
-      // In Mindful Friction mode, do not allow instant silent disable via shortcut
-      if (turningOff && current.blocking.strictness === 'friction') {
-        return;
-      }
-
       const updated = await updateConfig((cfg) => {
+        const modes = getEffectiveModes(cfg, nowMs);
+        // A break still counts as on, or pressing this on one would switch permanent blocking on
+        const turningOff = modes.blockingActive || modes.breakOpensSites;
+        const mayTurnOff = !modes.sessionLocked && !['friction', 'strict'].includes(cfg.blocking.strictness);
+        if (turningOff && !mayTurnOff) return cfg;
+
         cfg.snoozeUntil = null;
-        if (turningOff) {
-          cfg.blocking.enabled = false;
-          if (cfg.session.active && !cfg.session.locked) {
-            cfg.session = { active: false, startedAt: null, endsAt: null, durationMinutes: 0, locked: false };
-          }
-        } else {
-          cfg.blocking.enabled = true;
-          cfg.blocking.mode = 'always';
-        }
+        cfg.blocking.enabled = !turningOff;
+        if (turningOff) cfg.session = createIdleSession();
         return cfg;
       });
-
-      await ensureTickerAlarm();
-      if (!updated.session.active) {
-        await chrome.alarms.clear(SESSION_END_ALARM);
-      }
-      await syncAllRules();
-      await updateBadge(updated, nowMs);
-      const nextModes = getEffectiveModes(updated, nowMs);
-      await setLastBlockingActive(nextModes.blockingActive);
-      if (nextModes.blockingActive) {
-        await sweepOpenTabsForBlocking(nowMs);
-      }
-      await broadcastStateChanged();
+      if (!updated.session.active) await scheduleSessionAlarms(updated.session, nowMs);
+      await applyConfig(updated, nowMs);
     } else if (command === 'toggle-pause-all') {
       const updated = await updateConfig((cfg) => {
-        cfg.pause.pauseAllWebsites = !cfg.pause.pauseAllWebsites;
-        if (cfg.pause.pauseAllWebsites) {
-          cfg.pause.enabled = true;
-        }
+        const turningOn = !(cfg.pause.enabled && cfg.pause.pauseAllWebsites);
+        cfg.pause.pauseAllWebsites = turningOn;
+        if (turningOn) cfg.pause.enabled = true;
         return cfg;
       });
-      await ensureTickerAlarm();
-      await updateBadge(updated, nowMs);
-      await broadcastStateChanged();
+      await applyConfig(updated, nowMs);
     }
   } catch (err) {
     console.error('[Still] onCommand error:', err);
@@ -1136,8 +1026,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const result = await handleMessage(message, sender);
       sendResponse(result);
     } catch (err) {
+      if (err instanceof RejectedChange) {
+        sendResponse({ ok: false, error: err.message });
+        return;
+      }
       console.error('[Still] onMessage error:', err);
-      sendResponse({ ok: false, error: err?.message || 'Unexpected error' });
+      sendResponse({ ok: false, error: 'Something went wrong. Please try again.' });
     }
   })();
   return true;

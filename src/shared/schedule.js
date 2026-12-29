@@ -1,5 +1,5 @@
 /**
- * Pure schedule, focus session, and snooze evaluation helpers.
+ * Pure schedule, study session, and snooze evaluation helpers.
  */
 
 /**
@@ -52,18 +52,60 @@ export function isScheduleActiveAt(schedule, nowMs = Date.now()) {
   return false;
 }
 
+/** When a session ends: all the focus time plus the breaks between its parts. */
+export function computeSessionEnd(startedAt, minutes, parts, breakMinutes) {
+  return startedAt + (minutes + (parts - 1) * breakMinutes) * 60_000;
+}
+
+/**
+ * Where a session is right now. Derived from the clock alone, so it stays right
+ * after the service worker restarts or the computer sleeps.
+ * Returns null when no session is running.
+ */
+export function getSessionPhase(session, nowMs = Date.now()) {
+  if (!session?.active || !session.endsAt || nowMs >= session.endsAt) return null;
+
+  const parts = Math.max(1, session.parts || 1);
+  const breakMs = (session.breakMinutes || 0) * 60_000;
+  if (parts === 1 || breakMs === 0 || !session.startedAt) {
+    return { onBreak: false, part: 1, parts: 1, phaseEndsAt: session.endsAt };
+  }
+
+  const focusMs = Math.round((session.endsAt - session.startedAt - (parts - 1) * breakMs) / parts);
+  const cycleMs = focusMs + breakMs;
+  const elapsed = Math.max(0, nowMs - session.startedAt);
+  const index = Math.min(parts - 1, Math.floor(elapsed / cycleMs));
+  const cycleStart = session.startedAt + index * cycleMs;
+  const isLast = index === parts - 1;
+  const onBreak = !isLast && nowMs >= cycleStart + focusMs;
+
+  return {
+    onBreak,
+    part: index + 1, // During a break, the part that just finished
+    parts,
+    phaseEndsAt: isLast ? session.endsAt : cycleStart + (onBreak ? cycleMs : focusMs)
+  };
+}
+
 /**
  * Computes the effective live protection state from config and current time.
- * Locked Focus Sessions always override snooze so protection cannot be weakened.
+ * Locked study sessions always override snooze so protection cannot be weakened.
  */
 export function getEffectiveModes(config, nowMs = Date.now()) {
   const session = config?.session;
   const activeSession = Boolean(session?.active && session?.endsAt && nowMs < session.endsAt);
-  const sessionRemainingMs = activeSession ? Math.max(0, session.endsAt - nowMs) : 0;
   const sessionLocked = Boolean(activeSession && session?.locked);
+  const sessionStrict = Boolean(activeSession && session?.strict);
+  const phase = getSessionPhase(session, nowMs);
+  const onBreak = Boolean(phase?.onBreak);
 
-  // Locked session cannot be snoozed
-  const snoozed = Boolean(!sessionLocked && config?.snoozeUntil && nowMs < config.snoozeUntil);
+  // "Never open" in Settings: no 5 minute passes, no snooze, and breaks open nothing
+  const neverOpen = config?.blocking?.strictness === 'strict';
+  const passesDisabled = sessionLocked || neverOpen;
+  const breakOpensSites = onBreak && !sessionStrict && !neverOpen;
+  const sessionInfo = { sessionStrict, phase, onBreak, breakOpensSites, neverOpen, passesDisabled };
+
+  const snoozed = Boolean(!passesDisabled && config?.snoozeUntil && nowMs < config.snoozeUntil);
   const snoozeRemainingMs = snoozed ? Math.max(0, config.snoozeUntil - nowMs) : 0;
 
   const activeSchedules = Array.isArray(config?.schedules)
@@ -79,9 +121,9 @@ export function getEffectiveModes(config, nowMs = Date.now()) {
       snoozed: true,
       snoozeRemainingMs,
       activeSession,
-      sessionRemainingMs,
       sessionLocked: false,
-      activeSchedules,
+      ...sessionInfo,
+      blockPaused: false,
       activeScheduleNames,
       scheduleBlockActive,
       schedulePauseAllActive,
@@ -91,8 +133,9 @@ export function getEffectiveModes(config, nowMs = Date.now()) {
     };
   }
 
-  const manualBlockAlways = Boolean(config?.blocking?.enabled && config?.blocking?.mode === 'always');
-  const blockingActive = activeSession || manualBlockAlways || scheduleBlockActive;
+  const manualBlockAlways = Boolean(config?.blocking?.enabled);
+  // A break opens sites even if blocking is otherwise always on, or it would not be a break
+  const blockingActive = !breakOpensSites && (activeSession || manualBlockAlways || scheduleBlockActive);
 
   const pauseActive = Boolean(config?.pause?.enabled || schedulePauseAllActive);
   const pauseAllActive = Boolean(
@@ -103,9 +146,9 @@ export function getEffectiveModes(config, nowMs = Date.now()) {
     snoozed: false,
     snoozeRemainingMs: 0,
     activeSession,
-    sessionRemainingMs,
     sessionLocked,
-    activeSchedules,
+    ...sessionInfo,
+    blockPaused: sessionStrict,
     activeScheduleNames,
     scheduleBlockActive,
     schedulePauseAllActive,

@@ -8,78 +8,93 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <header class="header">
-    <img src="../../icons/icon-48.png" alt="" width="20" height="20">
-    <strong>Still</strong>
-    <span id="statusText" class="muted"></span>
-    <button id="openOptionsBtn" type="button" class="btn-link">Settings</button>
-  </header>
+  <div class="face">
+    <header class="header">
+      <strong>Still</strong>
+      <span id="todayStats"></span>
+      <button id="openOptionsBtn" type="button" class="btn-link">Settings</button>
+    </header>
 
-  <div id="snoozeBanner" class="notice snooze hidden">
-    <span id="snoozeText"></span>
-    <button id="resumeSnoozeBtn" type="button" class="btn-link">Resume now</button>
+    <div id="dial" class="dial">
+      <svg id="dialSvg" aria-hidden="true"></svg>
+      <div class="dial-text">
+        <div id="sessionPhase"></div>
+        <div id="sessionTimer" class="dial-time"></div>
+        <div id="dialNote" class="dial-note"></div>
+      </div>
+    </div>
+
+    <div id="sessionCard" class="session-card hidden">
+      <div id="sessionNext"></div>
+      <button id="endSessionBtn" type="button" class="btn">End session</button>
+    </div>
   </div>
 
-  <section>
-    <div id="siteDomain" class="site-domain">Loading…</div>
-    <div id="siteHint" class="hint">Current tab</div>
-    <div id="siteControl" class="btn-group" role="group" aria-label="Rule for current website">
-      <button type="button" class="btn" data-action="allow" aria-pressed="false">Allow</button>
-      <button type="button" class="btn" data-action="pause" aria-pressed="false">Pause</button>
-      <button type="button" class="btn" data-action="block" aria-pressed="false">Block</button>
+  <form id="studyForm">
+    <div id="lengthControl" class="choice" role="group" aria-label="How long to study">
+      <button type="button" data-minutes="30" aria-pressed="false">30 min</button>
+      <button type="button" data-minutes="60" aria-pressed="false">1 hour</button>
+      <button type="button" data-minutes="120" aria-pressed="false">2 hours</button>
+      <button type="button" data-minutes="other" aria-pressed="false">Other</button>
     </div>
-  </section>
-
-  <section>
-    <label class="main-check">
-      <input id="blockingToggle" type="checkbox" aria-describedby="blockSubtitle">
-      Block distracting sites
-    </label>
-    <div id="blockSubtitle" class="hint indent"></div>
-
-    <div id="sessionIdleRow" class="indent">
-      <div class="timer-label">Start a focus timer:</div>
-      <div class="timer-buttons">
-        <button type="button" class="btn" data-session-min="25">25 min</button>
-        <button type="button" class="btn" data-session-min="45">45 min</button>
-        <button type="button" class="btn" data-session-min="60">60 min</button>
-        <button type="button" id="customTimerChip" class="btn" aria-expanded="false">Other</button>
-      </div>
-      <form id="customTimerRow" class="custom-timer hidden">
-        <input id="customMinutesInput" type="number" min="1" max="480" value="30" aria-label="Focus timer length in minutes">
-        <span>minutes</span>
-        <button type="submit" class="btn">Start</button>
-        <button type="button" id="cancelCustomBtn" class="btn-link">Cancel</button>
-      </form>
-      <label class="lock-check">
-        <input id="lockSessionCheckbox" type="checkbox">
-        Don't let me stop the timer early
+    <div class="plan-row">
+      <label id="customMinutesField" class="hidden">
+        <input id="customMinutesInput" type="number" min="1" max="480" required aria-label="Minutes to study">
+      </label>
+      <label id="splitField">
+        <span id="splitWord">Split</span>
+        <select id="partsSelect" aria-label="Split into"></select>
+      </label>
+      <label id="breakField">
+        <select id="breakSelect" aria-label="Length of breaks"></select>
       </label>
     </div>
-
-    <div id="sessionActiveRow" class="session-active indent hidden">
-      <strong id="sessionTimerLabel" class="session-timer"></strong>
-      <span id="sessionModeHint" class="muted"></span>
-      <button id="endSessionBtn" type="button" class="btn">End</button>
+    <div id="modeControl" class="choice" role="group" aria-label="How strict the session is">
+      <button type="button" data-mode="normal" aria-pressed="false">Normal</button>
+      <button type="button" data-mode="locked" aria-pressed="false">Locked</button>
+      <button type="button" data-mode="strict" aria-pressed="false">Strict</button>
     </div>
-  </section>
+    <p id="modeHint" class="mode-hint"></p>
+    <button type="submit" id="startSessionBtn" class="btn btn-primary start-btn">Start studying</button>
+  </form>
 
-  <section>
-    <label class="main-check">
-      <input id="pauseToggle" type="checkbox" aria-describedby="pauseSubtitle">
-      Pause before opening sites
-    </label>
-    <div id="pauseSubtitle" class="hint indent"></div>
-    <div id="pauseScopeControl" class="btn-group indent" role="group" aria-label="Which sites to pause">
-      <button type="button" class="btn" data-scope="selected" aria-pressed="false">Selected sites</button>
-      <button type="button" class="btn" data-scope="all" aria-pressed="false">Every site</button>
+  <div class="row">
+    <div class="row-text">
+      <div id="siteDomain" class="row-title">Loading…</div>
+      <div id="siteHint" class="hint">Current tab</div>
     </div>
-  </section>
+    <div id="siteControl" class="choice" role="group" aria-label="Rule for current website">
+      <button type="button" data-action="allow" aria-pressed="false">Allow</button>
+      <button type="button" data-action="pause" aria-pressed="false">Pause</button>
+      <button type="button" data-action="block" aria-pressed="false">Block</button>
+    </div>
+  </div>
 
-  <footer class="footer">
-    <span id="todayStats" class="muted"></span>
-    <button id="snoozeBtn" type="button" class="btn-link">Snooze 5 min</button>
-  </footer>
+  <div class="row">
+    <div class="row-text">
+      <label for="blockingToggle" class="row-title">Always block distracting sites</label>
+      <div class="hint">
+        <span id="blockSubtitle"></span>
+        <button id="snoozeBtn" type="button" class="btn-link">Snooze 5 min</button>
+        <button id="resumeSnoozeBtn" type="button" class="btn-link hidden">Resume now</button>
+      </div>
+    </div>
+    <input id="blockingToggle" type="checkbox" role="switch" class="switch" aria-describedby="blockSubtitle">
+  </div>
+
+  <div class="row">
+    <div class="row-text">
+      <label for="pauseToggle" class="row-title">Pause before opening</label>
+      <div class="hint">
+        <span id="pauseSubtitle"></span>
+        <select id="pauseScopeSelect" class="inline-select" aria-label="Which sites to pause">
+          <option value="selected">selected sites</option>
+          <option value="all">every site</option>
+        </select>
+      </div>
+    </div>
+    <input id="pauseToggle" type="checkbox" role="switch" class="switch" aria-describedby="pauseSubtitle">
+  </div>
 
   <!-- Press and hold to confirm -->
   <div id="frictionOverlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="frictionTitle" aria-describedby="frictionDesc">
@@ -88,7 +103,7 @@
       <p id="frictionDesc"></p>
       <button id="frictionHoldBtn" type="button" class="btn hold-btn">
         <span id="frictionHoldFill" class="hold-fill"></span>
-        <span id="frictionHoldLabel" class="hold-label" aria-live="polite">Hold for 5 seconds</span>
+        <span id="frictionHoldLabel" class="hold-label">Hold for 5 seconds</span>
       </button>
       <button id="frictionCancelBtn" type="button" class="btn">Cancel</button>
     </div>
@@ -97,9 +112,9 @@
   <!-- Confirm starting a timer that cannot be stopped -->
   <div id="lockConfirmOverlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="lockConfirmTitle" aria-describedby="lockConfirmDesc">
     <div class="dialog">
-      <h2 id="lockConfirmTitle">Start a locked timer?</h2>
+      <h2 id="lockConfirmTitle">Start a locked session?</h2>
       <p id="lockConfirmDesc"></p>
-      <button id="lockConfirmStartBtn" type="button" class="btn btn-primary">Start timer</button>
+      <button id="lockConfirmStartBtn" type="button" class="btn btn-primary">Start</button>
       <button id="lockConfirmCancelBtn" type="button" class="btn">Cancel</button>
     </div>
   </div>
