@@ -34,6 +34,7 @@
   let lastLeaveAt = 0;
   let checkSeq = 0;
   let lastCheckedUrl = '';
+  let themeSetting = 'system';
 
   function isHtmlReadyRoot() {
     return Boolean(document.documentElement && document.documentElement instanceof HTMLElement);
@@ -125,7 +126,7 @@
     if (!covered && isHtmlReadyRoot()) {
       removePreVeil();
       pauseExistingMedia();
-      const isDark = resolveDarkTheme('system');
+      const isDark = resolveDarkTheme(themeSetting);
       const cover = document.createElement('dialog');
       cover.id = VEIL_HOST_ID;
       cover.style.cssText = `all:initial!important;position:fixed!important;inset:0!important;z-index:2147483647!important;display:grid!important;place-items:center!important;width:100vw!important;height:100vh!important;font:600 24px sans-serif!important;background:${
@@ -157,6 +158,7 @@
       const hint = data?.pauseHint;
       if (!hint) return { querySw: true, preVeil: false, isDark: resolveDarkTheme('system') };
 
+      themeSetting = hint.theme;
       const isDark = resolveDarkTheme(hint.theme);
       if (hint.snoozeUntil && Date.now() < hint.snoozeUntil) {
         return { querySw: false, preVeil: false, isDark };
@@ -184,7 +186,7 @@
         return { querySw: true, preVeil: true, isDark };
       }
       if (hint.pauseAll) {
-        // Avoid flashing veil on localhost/common auth hosts
+        // Local pages are skipped by default, so don't cover them for a moment first
         const isLocal = host === 'localhost' || host.startsWith('127.') || host.endsWith('.local');
         return { querySw: true, preVeil: !isLocal, isDark };
       }
@@ -802,7 +804,7 @@
         if (submitting || allowLink.disabled) return;
         submitting = true;
         inlineError.style.display = 'none';
-        const res = await sendRuntimeMessage({ type: 'SET_SITE_RULE', pattern: domainKey, action: 'allow' });
+        const res = await sendRuntimeMessage({ type: 'SET_SITE_RULE', action: 'allow' });
         if (res?.ok) {
           cleanup();
         } else {

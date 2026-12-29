@@ -26,16 +26,21 @@ import {
   evaluateUrl,
   findMatchedRule,
   getActiveRules,
+  getBlockedPageTarget,
   getSiteRuleState,
   normalizePattern,
   overlapsBlockedSite,
   parseTargetUrl
 } from '../shared/matcher.js';
-import { computeSessionEnd, getEffectiveModes, getSessionPhase } from '../shared/schedule.js';
+import { EARLY_SKEW_MS, computeSessionEnd, getEffectiveModes, getSessionPhase } from '../shared/schedule.js';
 import {
   RejectedChange,
+  clearResultDraft,
+  clearStats,
+  clearStudyDraft,
   clearTabVisitPass,
   getConfig,
+  getDrafts,
   getLastModes,
   getSessionState,
   getTodayStats,
@@ -49,6 +54,7 @@ import {
   recordHourlyVisit,
   recordStatEvent,
   revokeAllBlockPasses,
+  saveStudyDraft,
   setLastModes,
   setSavedTabMuteState,
   updateConfig,
@@ -61,30 +67,12 @@ const SESSION_END_ALARM = 'still-session-end';
 const SESSION_PHASE_ALARM = 'still-session-phase';
 const SNOOZE_END_ALARM = 'still-snooze-end';
 const PASS_EXPIRE_PREFIX = 'still-pass-expire:';
-const EARLY_SKEW_MS = 1500;
 const TAB_REPLY_MS = 500;
 
 function getBlockedPageUrl(targetUrl = '') {
   const base = chrome.runtime.getURL('src/blocked/blocked.html');
   if (!targetUrl) return base;
   return `${base}?target=${encodeURIComponent(targetUrl)}`;
-}
-
-function extractTargetFromBlockedPage(tabUrl) {
-  const base = chrome.runtime.getURL('src/blocked/blocked.html');
-  if (!tabUrl || !tabUrl.startsWith(base)) return '';
-  const marker = '?target=';
-  const idx = tabUrl.indexOf(marker);
-  if (idx === -1) return '';
-  let raw = tabUrl.slice(idx + marker.length);
-  if (/^https?%3A/i.test(raw)) {
-    try {
-      raw = decodeURIComponent(raw);
-    } catch {
-      return '';
-    }
-  }
-  return parseTargetUrl(raw) ? raw : '';
 }
 
 function isTrustedExtensionPage(sender) {
@@ -421,6 +409,14 @@ function doesConfigWeakenLockedBlocking(prevCfg, nextCfg) {
   );
 }
 
+/** Ends the session, and remembers when, in case the browser closes before that is logged. */
+function stopSession(cfg, nowMs) {
+  if (cfg.session.active) {
+    cfg.lastEnded = { id: cfg.session.id, at: Math.min(nowMs, cfg.session.endsAt ?? nowMs) };
+  }
+  cfg.session = createIdleSession();
+}
+
 async function reconcileTimersAndRules(alarmName = null) {
   if (alarmName === SESSION_PHASE_ALARM) {
     // Alarms can fire slightly early. Wait it out, or the old phase would be applied again.
@@ -439,7 +435,7 @@ async function reconcileTimersAndRules(alarmName = null) {
     // Check whether the session is over (tolerate small early-fire alarm skew)
     if (cfg.session.active && cfg.session.endsAt) {
       if (nowMs + EARLY_SKEW_MS >= cfg.session.endsAt) {
-        cfg.session = createIdleSession();
+        stopSession(cfg, nowMs);
         sessionJustEnded = true;
       }
     }
@@ -482,7 +478,7 @@ async function reconcileTimersAndRules(alarmName = null) {
     const [entry] = finished;
     await notify(
       'Session finished',
-      entry ? `${entry.minutes} min of ${entry.type} logged. Open Still to add what you got done.` : 'Well done.'
+      entry ? `${entry.minutes} min of ${entry.type} logged. Open Still to add what you got done.` : 'Your session is over.'
     );
   } else if (alarmName === SESSION_PHASE_ALARM) {
     await notifyPhase(updated.session, modesAfter);
@@ -581,7 +577,8 @@ async function handleMessage(message, sender) {
         try {
           const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
           const rawTabUrl = activeTab?.url || '';
-          targetUrl = extractTargetFromBlockedPage(rawTabUrl) || rawTabUrl;
+          const isBlockedPage = rawTabUrl.startsWith(getBlockedPageUrl());
+          targetUrl = (isBlockedPage && getBlockedPageTarget(rawTabUrl)) || rawTabUrl;
         } catch {
           targetUrl = '';
         }
@@ -593,21 +590,11 @@ async function handleMessage(message, sender) {
     }
 
     case 'EVALUATE_URL': {
-      let url = '';
-      if (trusted) {
-        url = typeof message.url === 'string' ? message.url : '';
-      } else {
-        // Content scripts can only evaluate their own tab's origin/URL (prevents cross-site probing)
-        const tabUrl = sender?.tab?.url || '';
-        const reqUrl = typeof message.url === 'string' ? message.url : tabUrl;
-        const parsedTab = parseTargetUrl(tabUrl);
-        const parsedReq = parseTargetUrl(reqUrl);
-        if (parsedTab && parsedReq && parsedTab.url.origin === parsedReq.url.origin) {
-          url = reqUrl;
-        } else {
-          url = tabUrl;
-        }
-      }
+      // A page can only ask about its own site, so it can't find out which others are blocked
+      const tabUrl = sender?.tab?.url || '';
+      const tabOrigin = parseTargetUrl(tabUrl)?.url.origin;
+      const isOwnSite = Boolean(tabOrigin) && parseTargetUrl(message.url)?.url.origin === tabOrigin;
+      const url = isOwnSite ? message.url : tabUrl;
 
       const [config, sessionState, todayStats] = await Promise.all([
         getConfig(),
@@ -660,24 +647,17 @@ async function handleMessage(message, sender) {
         const safeDurationMs = 5 * 60 * 1000;
         const pass = await grantDomainPass(domainKey, safeDurationMs, 'block', nowMs);
         await recordHourlyVisit(domainKey, nowMs);
-        await recordStatEvent('continued', domainKey, 1, nowMs);
+        await recordStatEvent('continued', domainKey, nowMs);
         await syncRules();
         await chrome.alarms.create(`${PASS_EXPIRE_PREFIX}${domainKey}`, { when: pass.expiresAt });
         await broadcastStateChanged();
         return { ok: true, pass };
       }
 
-      // Pause pass: derive domain strictly from sender.tab.url for content scripts
-      let domainKey = '';
-      if (trusted) {
-        domainKey = normalizePattern(message.domainKey || '');
-      } else {
-        const parsedTab = parseTargetUrl(sender?.tab?.url || '');
-        domainKey = parsedTab ? normalizePattern(parsedTab.domainKey) : '';
-      }
-      if (!domainKey || domainKey.includes('/')) {
-        return { ok: false, error: 'Invalid domainKey' };
-      }
+      // Pause pass: always for the site the sender is on
+      const parsedTab = parseTargetUrl(sender?.tab?.url || '');
+      const domainKey = parsedTab ? normalizePattern(parsedTab.domainKey) : '';
+      if (!domainKey) return { ok: false, error: 'Invalid tab context' };
 
       const safeDurationMs = Math.max(
         60_000,
@@ -685,7 +665,7 @@ async function handleMessage(message, sender) {
       );
       const pass = await grantDomainPass(domainKey, safeDurationMs, 'pause', nowMs);
       await recordHourlyVisit(domainKey, nowMs);
-      await recordStatEvent('continued', domainKey, 1, nowMs);
+      await recordStatEvent('continued', domainKey, nowMs);
       await broadcastStateChanged();
       return { ok: true, pass };
     }
@@ -698,21 +678,16 @@ async function handleMessage(message, sender) {
       const domainKey = normalizePattern(parsedTab.domainKey);
       if (!domainKey) return { ok: false, error: 'Invalid domain' };
 
-      const tabPass = await grantTabVisitPass(tabId, domainKey, nowMs);
+      const tabPass = await grantTabVisitPass(tabId, domainKey);
       await recordHourlyVisit(domainKey, nowMs);
-      await recordStatEvent('continued', domainKey, 1, nowMs);
+      await recordStatEvent('continued', domainKey, nowMs);
       return { ok: true, tabPass };
     }
 
     case 'RECORD_RESISTED': {
-      let domainKey = '';
-      if (trusted) {
-        domainKey = normalizePattern(message.domainKey || '') || '';
-      } else {
-        const parsedTab = parseTargetUrl(sender?.tab?.url || '');
-        domainKey = parsedTab ? parsedTab.domainKey : '';
-      }
-      await recordStatEvent('resisted', domainKey, 1, nowMs);
+      const parsedTab = parseTargetUrl(sender?.tab?.url || '');
+      if (!parsedTab) return { ok: false, error: 'Invalid tab context' };
+      await recordStatEvent('resisted', parsedTab.domainKey, nowMs);
       return { ok: true };
     }
 
@@ -728,7 +703,7 @@ async function handleMessage(message, sender) {
         return { ok: false, error: 'Target is not blocked' };
       }
 
-      await recordStatEvent('blocked', parsed.domainKey, 1, nowMs);
+      await recordStatEvent('blocked', parsed.domainKey, nowMs);
       return { ok: true };
     }
 
@@ -779,6 +754,7 @@ async function handleMessage(message, sender) {
         }
         cfg.snoozeUntil = null;
         cfg.study = plan;
+        stopSession(cfg, nowMs); // One may still be running
         cfg.session = {
           active: true,
           startedAt: nowMs,
@@ -812,7 +788,7 @@ async function handleMessage(message, sender) {
         if (getEffectiveModes(cfg, nowMs).sessionLocked) {
           throw new RejectedChange("A locked session can't be ended early.");
         }
-        cfg.session = createIdleSession();
+        stopSession(cfg, nowMs);
         return cfg;
       });
       await scheduleSessionAlarms(updated.session, nowMs);
@@ -886,22 +862,36 @@ async function handleMessage(message, sender) {
 
     case 'CLEAR_STATS': {
       if (!trusted) return { ok: false, error: 'Unauthorized' };
-      await chrome.storage.local.set({ stats: {} });
+      await clearStats();
       return { ok: true };
     }
 
     case 'SAVE_WORK': {
       if (!trusted) return { ok: false, error: 'Unauthorized' };
-      const entry = sanitizeEntry(message.entry);
-      if (!entry || entry.status === 'running') return { ok: false, error: 'Check the date and minutes.' };
-      await updateWorkLog((log) => [entry, ...log.filter((e) => e.id !== entry.id)]);
-      return { ok: true };
+      let saved = null;
+      await updateWorkLog((log) => {
+        // An edit names only what changed, so it can't undo a result added from the popup meanwhile
+        const current = log.find((e) => e.id === message.entry?.id);
+        const entry = sanitizeEntry({ ...current, ...message.entry });
+        if (!entry || entry.status === 'running') return log;
+        saved = entry;
+        return [entry, ...log.filter((e) => e.id !== entry.id)];
+      });
+      return saved ? { ok: true } : { ok: false, error: "Couldn't save it. Check the date and minutes." };
     }
 
     case 'DELETE_WORK': {
       if (!trusted) return { ok: false, error: 'Unauthorized' };
       // A running session is still being logged
       await updateWorkLog((log) => log.filter((e) => e.status === 'running' || (!message.all && e.id !== message.id)));
+      if (message.all) {
+        // Notes are also kept here, ready for the next session
+        await Promise.all([clearStudyDraft(), clearResultDraft()]);
+        await updateConfig((cfg) => {
+          cfg.study.note = '';
+          return cfg;
+        });
+      }
       return { ok: true };
     }
 
@@ -919,19 +909,28 @@ async function handleMessage(message, sender) {
       const { from } = message;
       const to = cleanText(message.to, MAX_TYPE_LENGTH);
       if (!to) return { ok: false, error: 'Give it a name.' };
+      const rename = (item) => (item?.type === from ? { ...item, type: to } : item);
+      // The list of types comes last: if this stops halfway, renaming again finishes the job
+      await updateWorkLog((log) => log.map(rename));
+      const { study } = await getDrafts();
+      if (study?.type === from) await saveStudyDraft(rename(study));
       const config = await updateConfig((cfg) => {
         cfg.work.types = cfg.work.types.map((type) => (type === from ? to : type));
+        cfg.study = rename(cfg.study);
+        cfg.session = rename(cfg.session);
         return cfg;
       });
-      await updateWorkLog((log) => log.map((e) => (e.type === from ? { ...e, type: to } : e)));
       return { ok: true, config };
     }
 
     case 'IMPORT_HISTORY': {
       if (!trusted) return { ok: false, error: 'Unauthorized' };
+      // A session that was running when the backup was made has no known end, so it is left out
+      const imported = sanitizeLog(message.workLog)
+        .filter((e) => e.status !== 'running' && e.startedAt <= nowMs)
+        .map((e) => ({ ...e, askResult: false }));
       // Ours come first, so an entry in both keeps the version here
-      await updateWorkLog((log) => [...log, ...sanitizeLog(message.workLog)]);
-      await logSessionEnd(nowMs);
+      await updateWorkLog((log) => [...log, ...imported]);
       await importStats(message.stats);
       return { ok: true };
     }
@@ -953,8 +952,10 @@ async function handleMessage(message, sender) {
 function checkConfigUpdate(nextRaw, current, nowMs) {
   const modes = getEffectiveModes(current, nowMs);
   const next = mergeConfig(nextRaw);
-  // Only START_SESSION and END_SESSION change the session, so a stale page or an old backup can't
+  // The session and snooze have messages of their own, so a stale page or an old backup can't change them
   next.session = current.session;
+  next.lastEnded = current.lastEnded;
+  next.snoozeUntil = current.snoozeUntil;
   if (next.blocking.strictness === 'strict') next.snoozeUntil = null;
 
   if (modes.sessionLocked) {
@@ -1071,7 +1072,7 @@ chrome.commands.onCommand.addListener(async (command) => {
 
         cfg.snoozeUntil = null;
         cfg.blocking.enabled = !turningOff;
-        if (turningOff) cfg.session = createIdleSession();
+        if (turningOff) stopSession(cfg, nowMs);
         return cfg;
       });
       if (!updated.session.active) await scheduleSessionAlarms(updated.session, nowMs);

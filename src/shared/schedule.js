@@ -2,6 +2,8 @@
  * Pure schedule, study session, and snooze evaluation helpers.
  */
 
+export const EARLY_SKEW_MS = 1500; // Alarms can fire slightly early
+
 /**
  * Parses "HH:MM" into minutes since midnight [0..1439].
  * Returns null if invalid.

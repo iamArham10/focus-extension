@@ -1,7 +1,7 @@
 {
   "name": "still-focus-extension",
   "version": "1.0.0",
-  "description": "Still — Focus Blocker & Mindful Pause Chrome Extension (Manifest V3)",
+  "description": "Chrome extension that blocks distracting websites, or makes you wait before they open",
   "private": true,
   "type": "module",
   "scripts": {

@@ -6,6 +6,8 @@ import {
   CATEGORY_CATALOG,
   DEFAULT_MESSAGE,
   MAX_CUSTOM_RULES,
+  MAX_SCHEDULE_NAME_LENGTH,
+  MAX_TYPE_LENGTH,
   MAX_WORK_TYPES,
   SUBPATH_PRESETS,
   createDefaultConfig,
@@ -13,8 +15,8 @@ import {
 } from '../shared/defaults.js';
 import { evaluateUrl, normalizePattern } from '../shared/matcher.js';
 import { getDayKey, getEffectiveModes, parseTimeToMinutes } from '../shared/schedule.js';
-import { getStats, getWorkLog } from '../shared/storage.js';
-import { applyTheme, formatLength } from '../shared/ui.js';
+import { clearResultDraft, clearStudyDraft, getStats, getWorkLog } from '../shared/storage.js';
+import { applyTheme, formatClock, formatLength } from '../shared/ui.js';
 import { getEntryMinutes, getMinutesByDay, getStreak, toCsv } from '../shared/worklog.js';
 
 let config = null;
@@ -23,12 +25,15 @@ let modes = null;
 let stats = {};
 let workLog = [];
 let editingWork = null; // The log entry open in the form, or null for a new one
+let workFormId = ''; // Set when the form opens, so saving twice can't add two entries
+let workFormStart = ''; // The date and time it opened with
 let workShown = 50;
 let activeTab = 'sites';
 let ruleFilter = 'all';
 const expandedCategories = new Set();
 let toastTimer = null;
-const armedConfirmTimers = new Map();
+const armedConfirms = new Map(); // What waits for a second click: { timer, at }
+const DOUBLE_CLICK_MS = 600;
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const GOAL_OPTIONS = [0, 30, 60, 120, 180, 240, 300, 360, 480];
@@ -62,12 +67,12 @@ const STRICTNESS_LEVELS = [
   {
     id: 'locked',
     title: 'Lock study sessions',
-    desc: "New study sessions start as Locked, so you can't stop them or loosen blocking until they end."
+    desc: "New study sessions are set to Locked, which you can't stop early. You can still pick another mode before you start."
   },
   {
     id: 'strict',
     title: 'Never open',
-    desc: 'Blocked sites stay shut: no 5 minute button, no snooze, and breaks open nothing. The only way back in is to change your settings here.'
+    desc: 'Blocked sites stay shut: no 5 minute button, no snooze, and breaks open nothing. The only way back in is to change your settings here. New study sessions are set to Strict.'
   }
 ];
 
@@ -144,8 +149,25 @@ const els = {
   importInput: document.getElementById('importInput'),
   clearStatsBtn: document.getElementById('clearStatsBtn'),
   resetDefaultsBtn: document.getElementById('resetDefaultsBtn'),
+  typeError: document.getElementById('typeError'),
+  blockingShortcut: document.getElementById('blockingShortcut'),
+  pauseShortcut: document.getElementById('pauseShortcut'),
   saveToast: document.getElementById('saveToast')
 };
+
+/** Resolves to the reply, or to null if there was none. Check `ok` before saying it worked. */
+async function sendMsg(payload) {
+  try {
+    return await chrome.runtime.sendMessage(payload);
+  } catch {
+    return null;
+  }
+}
+
+function showError(node, text) {
+  node.textContent = text;
+  node.classList.remove('hidden');
+}
 
 function showToast(text = 'Saved') {
   els.saveToast.textContent = text;
@@ -158,9 +180,10 @@ function showToast(text = 'Saved') {
  * Two-step inline confirmation for destructive actions (first click arms for 4s, second executes).
  */
 function requireTwoStepConfirm(button, key, defaultLabel, confirmLabel) {
-  if (armedConfirmTimers.has(key)) {
-    clearTimeout(armedConfirmTimers.get(key));
-    armedConfirmTimers.delete(key);
+  const armed = armedConfirms.get(key);
+  if (armed) {
+    if (Date.now() - armed.at < DOUBLE_CLICK_MS) return false; // Too quick to have read the question
+    disarmConfirm(key);
     button.classList.remove('confirm-armed');
     button.textContent = defaultLabel;
     return true;
@@ -168,23 +191,23 @@ function requireTwoStepConfirm(button, key, defaultLabel, confirmLabel) {
 
   button.classList.add('confirm-armed');
   button.textContent = confirmLabel;
-  const tid = setTimeout(() => {
-    armedConfirmTimers.delete(key);
+  const timer = setTimeout(() => {
+    armedConfirms.delete(key);
     button.classList.remove('confirm-armed');
     button.textContent = defaultLabel;
   }, 4000);
-  armedConfirmTimers.set(key, tid);
+  armedConfirms.set(key, { timer, at: Date.now() });
   return false;
 }
 
 /** A rebuilt button starts over, so forget that its old copy was waiting for a second click. */
 function disarmConfirm(key) {
-  clearTimeout(armedConfirmTimers.get(key));
-  armedConfirmTimers.delete(key);
+  clearTimeout(armedConfirms.get(key)?.timer);
+  armedConfirms.delete(key);
 }
 
 async function persistConfig(toastMsg = 'Saved') {
-  const res = await chrome.runtime.sendMessage({ type: 'UPDATE_CONFIG', config });
+  const res = await sendMsg({ type: 'UPDATE_CONFIG', config });
   if (res?.ok && res.config) {
     config = res.config;
     modes = res.modes || getEffectiveModes(config);
@@ -201,7 +224,7 @@ async function persistConfig(toastMsg = 'Saved') {
 
 async function refreshStateFromBackground() {
   const [stateRes, allStats, log] = await Promise.all([
-    chrome.runtime.sendMessage({ type: 'GET_STATE' }),
+    sendMsg({ type: 'GET_STATE' }),
     getStats(),
     getWorkLog()
   ]);
@@ -544,6 +567,7 @@ function renderSchedule(sched, locked) {
     type: 'text',
     id: `${id}-name`,
     className: 'schedule-name',
+    maxLength: MAX_SCHEDULE_NAME_LENGTH,
     value: sched.name || 'Schedule'
   });
   nameInput.setAttribute('aria-label', 'Schedule name');
@@ -658,6 +682,7 @@ function renderFocusTab() {
         disabled: locked,
         onChange: async () => {
           config.blocking.strictness = lvl.id;
+          if (lvl.id === 'strict') config.blocking.enabled = true; // It means nothing with blocking off
           await persistConfig();
         }
       })
@@ -768,10 +793,6 @@ function getLoggedTypes() {
   return [...new Set([...config.work.types, ...workLog.map((e) => e.type)])];
 }
 
-function formatTime(ms) {
-  return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
-
 function daysAgoKey(days) {
   const d = new Date();
   d.setDate(d.getDate() - days);
@@ -790,9 +811,15 @@ function renderGoal() {
   const today = byDay[getDayKey()] || 0;
   const streak = getStreak(byDay, goalMinutes);
   els.goalStatus.classList.toggle('hidden', goalMinutes === 0);
-  els.goalStatus.textContent =
-    (today >= goalMinutes ? `Goal met, ${formatLength(today)} today.` : `${formatLength(today)} of ${formatLength(goalMinutes)} today.`) +
-    (streak > 1 ? ` ${streak} days in a row.` : '');
+  let text;
+  if (today >= goalMinutes) {
+    text = `Goal met, ${formatLength(today)} today.`;
+    if (streak > 1) text += ` ${streak} days in a row.`;
+  } else {
+    text = `${formatLength(today)} of ${formatLength(goalMinutes)} today.`;
+    if (streak > 1) text += ` You met it ${streak} days in a row before today.`;
+  }
+  if (els.goalStatus.textContent !== text) els.goalStatus.textContent = text; // Read aloud when it changes
 }
 
 function renderWorkTotals() {
@@ -850,14 +877,14 @@ function renderWorkEntries() {
     });
     const rows = items.map((entry) => {
       const running = entry.status === 'running';
-      const text = [entry.note, entry.result && `Done: ${entry.result}`, entry.status === 'stopped' && 'Stopped early'];
+      const text = [entry.note, entry.result && `Got done: ${entry.result}`, entry.status === 'stopped' && 'Stopped early'];
       const editBtn = el('button', { type: 'button', id: `work-${entry.id}`, className: 'btn-link' }, 'Edit');
-      editBtn.setAttribute('aria-label', `Edit ${entry.type} at ${formatTime(entry.startedAt)}`);
+      editBtn.setAttribute('aria-label', `Edit ${entry.type} at ${formatClock(entry.startedAt)}`);
       editBtn.addEventListener('click', () => openWorkForm(entry));
       return el(
         'tr',
         {},
-        el('td', { className: 'work-time' }, `${formatTime(entry.startedAt)} to ${running ? 'now' : formatTime(entry.endedAt)}`),
+        el('td', { className: 'work-time' }, `${formatClock(entry.startedAt)} to ${running ? 'now' : formatClock(entry.endedAt)}`),
         el('td', { className: 'rule-pattern' }, entry.type, ...text.filter(Boolean).map((t) => el('small', {}, t))),
         el('td', { className: 'work-minutes' }, formatLength(getEntryMinutes(entry))),
         el('td', { className: 'work-edit' }, running ? '' : editBtn)
@@ -874,26 +901,38 @@ function renderWorkEntries() {
   els.workEntries.replaceChildren(
     ...(tables.length > 0
       ? tables
-      : [el('p', { className: 'muted' }, workLog.length === 0 ? 'Your first session will show up here.' : 'Nothing matches.')])
+      : [el('p', { className: 'muted' }, workLog.length === 0 ? 'Your first session will show up here.' : 'No sessions match these filters.')])
   );
   els.moreWorkBtn.classList.toggle('hidden', entries.length <= workShown);
 }
 
 function renderWorkTypes() {
   const { types } = config.work;
-  const rows = types.map((type, index) => {
-    const input = el('input', { type: 'text', id: `work-type-${index}`, maxLength: 24, value: type });
-    input.setAttribute('aria-label', `Rename ${type}`);
+  // Rebuilding would drop a half-typed name, or a click that is on its way to a button
+  if (els.workTypes.dataset.types === JSON.stringify(types)) return;
+  els.workTypes.dataset.types = JSON.stringify(types);
+
+  const rows = types.map((name, index) => {
+    let type = name;
+    const input = el('input', { type: 'text', id: `work-type-${index}`, maxLength: MAX_TYPE_LENGTH, value: type });
+    input.setAttribute('aria-describedby', 'typeError');
+    input.addEventListener('input', () => els.typeError.classList.add('hidden'));
     input.addEventListener('change', async () => {
-      const to = input.value.trim();
-      if (!to || (to.toLowerCase() !== type.toLowerCase() && hasWorkType(to))) {
-        input.value = type;
-        showToast(to ? `You already have ${to}` : 'Give it a name');
+      const from = type;
+      const to = input.value.trim().replace(/\s+/g, ' ');
+      if (to === from) return;
+      if (!to) {
+        input.value = from;
         return;
       }
-      const res = await chrome.runtime.sendMessage({ type: 'RENAME_WORK_TYPE', from: type, to });
+      if (to.toLowerCase() !== from.toLowerCase() && hasWorkType(to)) {
+        showError(els.typeError, `You already have ${to}. Pick another name.`);
+        return;
+      }
+      setName(to);
+      const res = await sendMsg({ type: 'RENAME_WORK_TYPE', from, to });
       if (res?.ok) config = res.config;
-      keepFocus(renderWorkTypes); // The old row still has the old name
+      else setName(from);
       showToast(res?.ok ? 'Renamed' : res?.error || 'Could not rename it');
     });
     const removeBtn = el(
@@ -901,9 +940,21 @@ function renderWorkTypes() {
       { type: 'button', id: `work-type-remove-${index}`, className: 'btn-link', disabled: types.length === 1 },
       'Remove'
     );
-    removeBtn.setAttribute('aria-label', `Remove ${type}`);
+    /** Updates this row in place, and what it was drawn from, so it isn't rebuilt. */
+    function setName(next) {
+      const drawn = JSON.parse(els.workTypes.dataset.types);
+      els.workTypes.dataset.types = JSON.stringify(drawn.map((t) => (t === type ? next : t)));
+      type = next;
+      input.value = next;
+      input.setAttribute('aria-label', `Rename ${next}`);
+      removeBtn.setAttribute('aria-label', `Remove ${next}`);
+    }
+    setName(type);
     removeBtn.addEventListener('click', async () => {
-      config.work.types = types.filter((t) => t !== type);
+      els.typeError.classList.add('hidden');
+      const others = config.work.types.filter((t) => t !== type);
+      if (others.length === 0) return; // Another window removed the rest
+      config.work.types = others;
       await persistConfig('Removed');
       els.newTypeInput.focus();
     });
@@ -928,19 +979,20 @@ function renderLogTab() {
   renderGoal();
   renderWorkTotals();
   renderWorkEntries();
-  // Leave a half-typed name alone
-  if (!els.workTypes.contains(document.activeElement)) renderWorkTypes();
+  renderWorkTypes();
 }
 
 /** Opens the form for an entry, or empty for new work that ended about now. */
 function openWorkForm(entry = null) {
   editingWork = entry;
+  workFormId = entry?.id ?? `work-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const minutes = entry?.minutes ?? 30;
   const start = new Date(entry?.startedAt ?? Date.now() - minutes * 60_000);
-  els.workFormTitle.textContent = entry ? 'Edit session' : 'Add past work';
+  els.workFormTitle.textContent = entry ? 'Edit work' : 'Add past work';
   els.workDate.value = getDayKey(start.getTime());
   els.workDate.max = getDayKey();
   els.workStart.value = `${String(start.getHours()).padStart(2, '0')}:${String(start.getMinutes()).padStart(2, '0')}`;
+  workFormStart = `${els.workDate.value}T${els.workStart.value}`;
   els.workMinutes.value = minutes;
   const type = entry?.type ?? config.work.types[0];
   fillSelect(els.workType, getLoggedTypes().map((t) => ({ value: t, label: t })), type);
@@ -954,6 +1006,16 @@ function openWorkForm(entry = null) {
   els.workForm.classList.remove('hidden');
   els.workForm.scrollIntoView({ block: 'nearest' });
   (entry ? els.workResult : els.workDate).focus();
+}
+
+/** Makes sure an entry that was just saved can be seen, whatever the filters were. */
+function showWorkEntry(id) {
+  if (!getShownWork().some((e) => e.id === id)) {
+    els.logTypeFilter.value = '';
+    els.logPeriodFilter.value = '0';
+  }
+  workShown = Math.max(workShown, getShownWork().findIndex((e) => e.id === id) + 1);
+  renderLogTab();
 }
 
 function closeWorkForm() {
@@ -1089,43 +1151,46 @@ els.cancelWorkBtn.addEventListener('click', closeWorkForm);
 
 els.workForm.addEventListener('submit', async (e) => {
   e.preventDefault();
-  let startedAt = new Date(`${els.workDate.value}T${els.workStart.value}`).getTime();
+  const start = `${els.workDate.value}T${els.workStart.value}`;
+  // Keep the real start unless it was changed: the form has no seconds, and when clocks go back
+  // the same time comes twice
+  const startedAt = editingWork && start === workFormStart ? editingWork.startedAt : new Date(start).getTime();
   const minutes = Number(els.workMinutes.value);
-  // The form has no seconds, so keep the real ones unless the time was changed
-  if (editingWork && Math.floor(editingWork.startedAt / 60_000) === Math.floor(startedAt / 60_000)) {
-    startedAt = editingWork.startedAt;
-  }
-  if (startedAt + minutes * 60_000 > Date.now() + 60_000) {
-    els.workError.textContent = "That ends in the future. Check the start time and minutes.";
-    els.workError.classList.remove('hidden');
+  const breakMs = editingWork ? editingWork.endedAt - editingWork.startedAt - editingWork.minutes * 60_000 : 0;
+  const endedAt = startedAt + minutes * 60_000 + Math.max(0, breakMs);
+  if (endedAt > Date.now() + 60_000) {
+    showError(els.workError, 'That ends in the future. Check the start time and minutes.');
     return;
   }
-  const sameTimes = editingWork?.startedAt === startedAt && editingWork?.minutes === minutes;
-  const res = await chrome.runtime.sendMessage({
-    type: 'SAVE_WORK',
-    entry: {
-      id: editingWork?.id ?? `work-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      status: editingWork?.status ?? 'manual',
-      startedAt,
-      endedAt: sameTimes ? editingWork.endedAt : startedAt + minutes * 60_000,
-      minutes,
-      type: els.workType.value,
-      note: els.workNote.value,
-      result: els.workResult.value
-    }
-  });
+  const values = {
+    startedAt,
+    endedAt,
+    minutes,
+    type: els.workType.value,
+    note: els.workNote.value,
+    result: els.workResult.value
+  };
+  // For an edit, only what changed: the popup may have added a result since the form opened
+  const changes = Object.entries(values).filter(([key, value]) => value !== editingWork?.[key]);
+  const id = workFormId;
+  const res = await sendMsg({ type: 'SAVE_WORK', entry: { ...Object.fromEntries(changes), id } });
   if (!res?.ok) {
-    els.workError.textContent = res?.error || 'Could not save it.';
-    els.workError.classList.remove('hidden');
+    showError(els.workError, res?.error || "Couldn't save it. Please try again.");
     return;
   }
+  workLog = await getWorkLog();
+  showWorkEntry(id);
   closeWorkForm();
   showToast('Saved');
 });
 
 els.deleteWorkBtn.addEventListener('click', async () => {
   if (!requireTwoStepConfirm(els.deleteWorkBtn, 'delete-work', 'Delete', 'Click again to delete')) return;
-  await chrome.runtime.sendMessage({ type: 'DELETE_WORK', id: editingWork.id });
+  const res = await sendMsg({ type: 'DELETE_WORK', id: editingWork.id });
+  if (!res?.ok) {
+    showError(els.workError, res?.error || "Couldn't delete it. Please try again.");
+    return;
+  }
   closeWorkForm();
   showToast('Deleted');
 });
@@ -1141,17 +1206,19 @@ els.addTypeForm.addEventListener('submit', async (e) => {
   const name = els.newTypeInput.value.trim();
   if (!name) return;
   if (hasWorkType(name)) {
-    showToast(`You already have ${name}`);
+    showError(els.typeError, `You already have ${name}.`);
     return;
   }
   if (config.work.types.length >= MAX_WORK_TYPES) {
-    showToast(`You can have up to ${MAX_WORK_TYPES} types`);
+    showError(els.typeError, `You can have up to ${MAX_WORK_TYPES} types. Remove one first.`);
     return;
   }
   config.work.types.push(name);
   els.newTypeInput.value = '';
   await persistConfig(`Added ${name}`);
 });
+
+els.newTypeInput.addEventListener('input', () => els.typeError.classList.add('hidden'));
 
 els.rulePatternInput.addEventListener('input', () => {
   els.ruleError.classList.add('hidden');
@@ -1344,24 +1411,19 @@ els.importInput.addEventListener('change', async () => {
     const text = await file.text();
     const parsed = JSON.parse(text);
     // Validate that the JSON actually looks like a Still backup before overwriting user settings
-    const looksValid =
-      parsed &&
-      typeof parsed === 'object' &&
-      !Array.isArray(parsed) &&
-      (typeof parsed.version === 'number' ||
-        typeof parsed.blocking === 'object' ||
-        typeof parsed.pause === 'object' ||
-        typeof parsed.categories === 'object');
-    if (!looksValid) {
+    const isBackup = ['blocking', 'pause', 'categories'].every((key) => parsed?.[key] && typeof parsed[key] === 'object');
+    if (!isBackup) {
       showToast("That file isn't a Still backup");
       return;
     }
 
-    config = mergeConfig(parsed);
-    if (!(await persistConfig('Backup imported'))) return;
-    // Backups from before the work log only hold settings
+    // Backups from before the work log only hold settings, so keep the types and goal set here
+    config = mergeConfig({ ...parsed, work: parsed.work ?? config.work, study: parsed.study ?? config.study });
+    if (!(await persistConfig('Settings imported'))) return;
+    await Promise.all([clearStudyDraft(), clearResultDraft()]); // They would hide the imported plan
     if (parsed.workLog || parsed.stats) {
-      await chrome.runtime.sendMessage({ type: 'IMPORT_HISTORY', workLog: parsed.workLog, stats: parsed.stats });
+      const res = await sendMsg({ type: 'IMPORT_HISTORY', workLog: parsed.workLog, stats: parsed.stats });
+      showToast(res?.ok ? 'Backup imported' : "Settings imported, but the stats and work log weren't");
     }
   } catch {
     showToast("Couldn't read that file");
@@ -1374,7 +1436,11 @@ els.clearStatsBtn.addEventListener('click', async () => {
   if (!requireTwoStepConfirm(els.clearStatsBtn, 'clear-stats', 'Clear stats', 'Click again to clear stats')) {
     return;
   }
-  await chrome.runtime.sendMessage({ type: 'CLEAR_STATS' });
+  const res = await sendMsg({ type: 'CLEAR_STATS' });
+  if (!res?.ok) {
+    showToast(res?.error || "Couldn't clear the stats");
+    return;
+  }
   stats = {};
   renderInsightsTab();
   showToast('Stats cleared');
@@ -1382,8 +1448,8 @@ els.clearStatsBtn.addEventListener('click', async () => {
 
 els.clearLogBtn.addEventListener('click', async () => {
   if (!requireTwoStepConfirm(els.clearLogBtn, 'clear-log', 'Delete work log', 'Click again to delete it all')) return;
-  await chrome.runtime.sendMessage({ type: 'DELETE_WORK', all: true });
-  showToast('Work log deleted');
+  const res = await sendMsg({ type: 'DELETE_WORK', all: true });
+  showToast(res?.ok ? 'Work log deleted' : res?.error || "Couldn't delete the work log");
 });
 
 els.resetDefaultsBtn.addEventListener('click', async () => {
@@ -1396,7 +1462,7 @@ els.resetDefaultsBtn.addEventListener('click', async () => {
   }
   config = createDefaultConfig();
   config.onboarded = true;
-  await persistConfig('Settings reset');
+  if (await persistConfig('Settings reset')) await Promise.all([clearStudyDraft(), clearResultDraft()]);
 });
 
 // Keep Options live-synced when changes happen in Popup or background alarms
@@ -1408,7 +1474,7 @@ chrome.storage.onChanged.addListener(async (changes, areaName) => {
     renderInsightsTab();
   }
   if (changes.stats) {
-    // A study session adds a minute here every minute. Redrawing the rest would undo half-typed text.
+    // Changes with every visit, so redraw only this tab
     stats = changes.stats.newValue || {};
     renderInsightsTab();
   }
@@ -1418,9 +1484,27 @@ chrome.storage.onChanged.addListener(async (changes, areaName) => {
   }
 });
 
+/** The minutes of a running session come from the clock, so nothing else tells this page to redraw. */
+function updateRunningWork() {
+  if (document.hidden || activeTab !== 'log' || !workLog.some((e) => e.status === 'running')) return;
+  renderGoal();
+  renderWorkTotals();
+  keepFocus(renderWorkEntries);
+}
+setInterval(updateRunningWork, 60_000);
+document.addEventListener('visibilitychange', updateRunningWork);
+
+/** Shortcuts can be changed or removed in Chrome, so show the real ones. */
+async function renderShortcuts() {
+  const commands = await chrome.commands.getAll();
+  const getKeys = (name) => commands.find((c) => c.name === name)?.shortcut || 'Not set';
+  els.blockingShortcut.textContent = getKeys('toggle-blocking');
+  els.pauseShortcut.textContent = getKeys('toggle-pause-all');
+}
+
 async function init() {
   const [stateRes, allStats, log] = await Promise.all([
-    chrome.runtime.sendMessage({ type: 'GET_STATE' }),
+    sendMsg({ type: 'GET_STATE' }),
     getStats(),
     getWorkLog()
   ]);
@@ -1435,12 +1519,13 @@ async function init() {
   if ((hash === 'welcome' || !config.onboarded) && !modes?.sessionLocked) {
     applyTheme(config.theme);
     showWelcome(true);
-    return;
+  } else {
+    showWelcome(false);
+    setActiveTab(hash || 'sites');
+    renderAll();
   }
-
-  showWelcome(false);
-  setActiveTab(hash || 'sites');
-  renderAll();
+  document.body.classList.remove('loading');
+  await renderShortcuts();
 }
 
 document.addEventListener('DOMContentLoaded', init);

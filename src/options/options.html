@@ -4,10 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Still settings</title>
+  <script src="../shared/theme.js"></script>
   <link rel="stylesheet" href="../shared/styles/tokens.css">
   <link rel="stylesheet" href="options.css">
 </head>
-<body>
+<body class="loading">
   <!-- First run -->
   <main id="welcomeView" class="page hidden">
     <h1>Set up Still</h1>
@@ -128,7 +129,7 @@
         <label class="check">
           <input id="optEscalating" type="checkbox">
           <span>Wait longer each time I reopen a site
-            <small>Adds 3 seconds per visit within an hour, up to a limit.</small></span>
+            <small>Adds 3 seconds per visit within an hour, up to 3 times the wait time or 15 seconds, whichever is longer.</small></span>
         </label>
         <label class="check">
           <input id="optTopBar" type="checkbox">
@@ -172,7 +173,7 @@
         </p>
         <p class="field field-wide">
           <label for="optCustomRedirect">Or open this page instead</label>
-          <input id="optCustomRedirect" type="text" aria-describedby="redirectError" placeholder="https://">
+          <input id="optCustomRedirect" type="text" maxlength="500" aria-describedby="redirectError" placeholder="https://">
         </p>
         <p id="redirectError" class="error hidden" role="alert"></p>
 
@@ -189,12 +190,12 @@
         <h2>Keyboard shortcuts</h2>
         <table class="table">
           <tbody>
-            <tr><td>Turn blocking on or off</td><td>Alt+Shift+F</td></tr>
-            <tr><td>Turn pause on every website on or off</td><td>Alt+Shift+P</td></tr>
+            <tr><td>Turn blocking on or off</td><td id="blockingShortcut"></td></tr>
+            <tr><td>Turn pause on every website on or off</td><td id="pauseShortcut"></td></tr>
             <tr><td>Close the tab from a pause or blocked page</td><td>Esc</td></tr>
           </tbody>
         </table>
-        <p class="muted">To change these, go to chrome://extensions/shortcuts.</p>
+        <p class="muted">To change the first two, go to chrome://extensions/shortcuts.</p>
       </section>
 
       <!-- Work log -->
@@ -208,7 +209,7 @@
         <table id="workTotals" class="table totals"></table>
 
         <h2>Sessions</h2>
-        <p>Study sessions are added here by themselves. You can add other work too.</p>
+        <p>Study sessions are added here automatically. You can add other work too.</p>
         <div class="log-tools">
           <select id="logTypeFilter" aria-label="Show type"></select>
           <select id="logPeriodFilter" aria-label="Show period">
@@ -242,8 +243,9 @@
         <h2>Types of work</h2>
         <p>Pick one of these in the toolbar popup. Removing one keeps its sessions.</p>
         <table id="workTypes" class="table"></table>
+        <p id="typeError" class="error hidden" role="alert"></p>
         <form id="addTypeForm" class="add-rule">
-          <input id="newTypeInput" type="text" maxlength="24" aria-label="New type of work" placeholder="New type, like Design" required>
+          <input id="newTypeInput" type="text" maxlength="24" aria-label="New type of work" aria-describedby="typeError" placeholder="New type, like Design" required>
           <button type="submit" class="btn">Add</button>
         </form>
       </section>
@@ -254,8 +256,8 @@
         <table class="table totals">
           <tbody>
             <tr><td>Visits stopped</td><td id="kpiResisted">0</td></tr>
-            <tr><td>Visits continued after a pause</td><td id="kpiContinued">0</td></tr>
-            <tr><td>Time in study sessions</td><td id="kpiFocused">0 min</td></tr>
+            <tr><td>Visits continued</td><td id="kpiContinued">0</td></tr>
+            <tr><td>Time focused</td><td id="kpiFocused">0 min</td></tr>
             <tr><td>Time saved, guessing 4 minutes per stopped visit</td><td id="kpiTimeSaved">0 min</td></tr>
           </tbody>
         </table>

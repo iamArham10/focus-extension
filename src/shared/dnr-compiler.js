@@ -160,7 +160,7 @@ export function compileDynamicRules(baseConfig, blockedPageBaseUrl, nowMs = Date
       if (action === 'block') {
         addRedirectRule(pattern, 10 + domainDepthBonus(pattern));
       } else if (action === 'pause') {
-        // Slightly below a same-depth block, above shorter parent blocks
+        // Beats a block on a parent domain, like a block at this depth would
         addAllowRule(pattern, 10 + domainDepthBonus(pattern));
       } else if (action === 'allow') {
         addAllowRule(pattern, 40);

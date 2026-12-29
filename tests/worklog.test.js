@@ -111,3 +111,14 @@ test('types of work: no blanks or duplicates, never empty, and older settings ge
   const old = mergeConfig({ study: { minutes: 30, parts: 1, breakMinutes: 5, mode: 'locked' } });
   assert.deepEqual([old.work.goalMinutes, old.study.type, old.study.mode], [0, 'Study', 'locked']);
 });
+
+test('an alarm that fires a moment early still finishes the session', () => {
+  const log = [createSessionEntry(session())];
+  const [done] = settleLog(log, '', at(10) + 70 * MIN - 1000).finished;
+  assert.deepEqual([done.status, done.minutes, done.endedAt], ['done', 60, at(10) + 70 * MIN]);
+});
+
+test('the CSV leaves out a session that is still running', () => {
+  const csv = toCsv([createSessionEntry(session()), sanitizeEntry(manual('m', 9, 30))]);
+  assert.equal(csv.trim().split('\r\n').length, 2);
+});

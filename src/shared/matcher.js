@@ -122,11 +122,7 @@ function isAuthFlowUrl(parsedUrl) {
     return true;
   }
 
-  const isPayment = PAYMENT_PAGES.some((pattern) => {
-    const [domain, ...rest] = pattern.split('/');
-    return domainMatches(host, domain) && (rest.length === 0 || path.startsWith(`/${rest.join('/')}`));
-  });
-  if (isPayment) return true;
+  if (PAYMENT_PAGES.some((pattern) => patternMatches(parsedUrl, pattern))) return true;
 
   if (AUTH_HOST_PREFIXES.some((prefix) => host.startsWith(prefix))) {
     return true;
@@ -163,8 +159,8 @@ function isSearchEngineUrl(parsedUrl) {
 }
 
 /**
- * Determines whether a URL is safe-listed from Mindful Pause (and Pause-All).
- * When allowExplicitCustomOverride is true (explicit user custom Pause rule),
+ * Whether a URL is never paused, such as a login page.
+ * When options.isExplicitCustomPause is true (someone added a Pause rule for it),
  * localhost and search engines are NOT silently skipped, while OAuth flows remain protected.
  */
 export function isSafeListedUrl(urlString, pauseConfig = {}, options = {}) {
@@ -250,6 +246,24 @@ export function overlapsBlockedSite(pattern, config, { includePaths }) {
   });
 }
 
+const BLOCKED_PAGE_PATH = '/src/blocked/blocked.html?target=';
+
+/** The site a blocked page stands in for, or '' if this isn't one or its address makes no sense. */
+export function getBlockedPageTarget(blockedPageUrl) {
+  const idx = blockedPageUrl.indexOf(BLOCKED_PAGE_PATH);
+  if (idx === -1) return '';
+  // Network rules add the address as it is. Everything else encodes it first.
+  let target = blockedPageUrl.slice(idx + BLOCKED_PAGE_PATH.length);
+  if (/^https?%3A/i.test(target)) {
+    try {
+      target = decodeURIComponent(target);
+    } catch {
+      return '';
+    }
+  }
+  return parseTargetUrl(target) ? target : '';
+}
+
 /** The rules that apply right now. */
 export function getActiveRules(config, modes) {
   if (modes.blockPaused) return withPausedAsBlocked(config);
@@ -264,7 +278,8 @@ export function getActiveRules(config, modes) {
  *
  * Unified Precedence (identical to dnr-compiler.js):
  *   1. Custom path Allow (e.g. youtube.com/shorts/allowed)
- *   2. Path-specific rules: Custom path Block/Pause + Sub-path presets (longest pattern wins; Block > Pause on tie)
+ *   2. Path-specific rules: Custom path Block/Pause + Sub-path presets (longest pattern wins;
+ *      a custom rule replaces a preset for the same address)
  *   3. Custom domain Allow (overrides domain blocks & Pause-All, preserves subpath blocks)
  *   4. Custom domain Block/Pause (longest/most specific subdomain wins; Block > Pause on tie)
  *   5. Enabled Category rules (Block > Pause)
@@ -288,10 +303,11 @@ export function findMatchedRule(parsedUrl, config) {
 
   // 2. Path-specific Block / Pause (Sub-path presets + Custom path rules)
   const pathCandidates = [];
+  const customPatterns = new Set(customRules.map((r) => r?.pattern));
   for (const [key, rule] of Object.entries(config?.subpathRules || {})) {
     if (!rule?.enabled) continue;
     for (const pat of rule.patterns) {
-      if (patternMatches(parsedUrl, pat)) {
+      if (!customPatterns.has(pat) && patternMatches(parsedUrl, pat)) {
         pathCandidates.push({
           action: rule.action || 'block',
           source: `subpath:${key}`,

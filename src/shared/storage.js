@@ -14,6 +14,8 @@ const CONFIG_KEY = 'config';
 const PAUSE_HINT_KEY = 'pauseHint';
 const STATS_KEY = 'stats';
 const WORK_LOG_KEY = 'workLog';
+const STUDY_DRAFT_KEY = 'studyDraft';
+const RESULT_DRAFT_KEY = 'resultDraft';
 const SESSION_PASSES_KEY = 'passes';
 const SESSION_TAB_PASSES_KEY = 'tabPasses';
 const SESSION_VISITS_KEY = 'hourlyVisits';
@@ -148,8 +150,7 @@ export async function grantDomainPass(
     state.passes[domainKey] = {
       expiresAt,
       durationMs,
-      passType,
-      grantedAt: nowMs
+      passType
     };
     await chrome.storage.session.set({ [SESSION_PASSES_KEY]: state.passes });
     return state.passes[domainKey];
@@ -170,11 +171,11 @@ export async function revokeAllBlockPasses(nowMs = Date.now()) {
   });
 }
 
-export async function grantTabVisitPass(tabId, domainKey, nowMs = Date.now()) {
+export async function grantTabVisitPass(tabId, domainKey) {
   return runSerialized('session', async () => {
     const data = await chrome.storage.session.get(SESSION_TAB_PASSES_KEY);
     const tabPasses = data[SESSION_TAB_PASSES_KEY] || {};
-    tabPasses[String(tabId)] = { domainKey, grantedAt: nowMs };
+    tabPasses[String(tabId)] = { domainKey };
     await chrome.storage.session.set({ [SESSION_TAB_PASSES_KEY]: tabPasses });
     return tabPasses[String(tabId)];
   });
@@ -242,31 +243,19 @@ export async function getStats() {
   return result[STATS_KEY] && typeof result[STATS_KEY] === 'object' ? result[STATS_KEY] : {};
 }
 
-export async function recordStatEvent(eventType, domain = '', amount = 1, nowMs = Date.now()) {
+function createStatDay() {
+  return { resisted: 0, blocked: 0, continued: 0, focusedMinutes: 0, domains: {} };
+}
+
+/** Counts one visit. `eventType` is 'resisted', 'blocked' or 'continued'. */
+export async function recordStatEvent(eventType, domain, nowMs = Date.now()) {
   return runSerialized('stats', async () => {
     const stats = await getStats();
-    const today = getDayKey(nowMs);
-
-    if (!stats[today]) {
-      stats[today] = {
-        resisted: 0,
-        blocked: 0,
-        continued: 0,
-        focusedMinutes: 0,
-        domains: {}
-      };
-    }
-
-    const bucket = stats[today];
-    if (eventType === 'resisted') bucket.resisted += amount;
-    if (eventType === 'blocked') bucket.blocked += amount;
-    if (eventType === 'continued') bucket.continued += amount;
-
-    if (domain && (eventType === 'resisted' || eventType === 'blocked' || eventType === 'continued')) {
-      if (!bucket.domains[domain]) {
-        bucket.domains[domain] = { resisted: 0, blocked: 0, continued: 0 };
-      }
-      bucket.domains[domain][eventType] += amount;
+    const bucket = (stats[getDayKey(nowMs)] ??= createStatDay());
+    bucket[eventType] += 1;
+    if (domain) {
+      const counts = (bucket.domains[domain] ??= { resisted: 0, blocked: 0, continued: 0 });
+      counts[eventType] += 1;
     }
 
     const oldestKept = new Date(nowMs);
@@ -277,22 +266,16 @@ export async function recordStatEvent(eventType, domain = '', amount = 1, nowMs 
     }
 
     await chrome.storage.local.set({ [STATS_KEY]: stats });
-    return bucket;
   });
 }
 
 export async function getTodayStats(nowMs = Date.now()) {
   const stats = await getStats();
-  const today = getDayKey(nowMs);
-  return (
-    stats[today] || {
-      resisted: 0,
-      blocked: 0,
-      continued: 0,
-      focusedMinutes: 0,
-      domains: {}
-    }
-  );
+  return stats[getDayKey(nowMs)] || createStatDay();
+}
+
+export async function clearStats() {
+  return runSerialized('stats', () => chrome.storage.local.set({ [STATS_KEY]: {} }));
 }
 
 export async function importStats(imported) {
@@ -310,7 +293,9 @@ export async function getWorkLog() {
 export async function updateWorkLog(mutator) {
   return runSerialized('workLog', async () => {
     const current = await getWorkLog();
-    const updated = sanitizeLog(await mutator(current));
+    const next = await mutator(current);
+    if (next === current) return current;
+    const updated = sanitizeLog(next);
     if (JSON.stringify(updated) !== JSON.stringify(sanitizeLog(current))) {
       await chrome.storage.local.set({ [WORK_LOG_KEY]: updated });
     }
@@ -318,21 +303,51 @@ export async function updateWorkLog(mutator) {
   });
 }
 
-/** Logged as soon as it starts, so closing the browser can't lose it. */
+/** Logs a session while it runs, so closing the browser can't lose it. */
 export async function logSessionStart(session) {
-  await updateWorkLog((log) => [createSessionEntry(session), ...log]);
+  await updateWorkLog((log) => (log.some((e) => e.id === session.id) ? log : [createSessionEntry(session), ...log]));
 }
 
-/** Finishes the entry of any session that is no longer on. Returns the entries it finished. */
+/**
+ * Finishes the entry of any session that is no longer on. Returns the entries it finished.
+ * Also adds the session that is on now if logging its start failed.
+ */
 export async function logSessionEnd(nowMs = Date.now()) {
   let finished = [];
   await updateWorkLog(async (log) => {
-    if (!log.some((entry) => entry.status === 'running')) return log;
     // Read now rather than passed in: an older config could finish a session that just started
-    const { session } = await getConfig();
-    const result = settleLog(log, session.active ? session.id : '', nowMs);
+    const { session, lastEnded } = await getConfig();
+    const activeId = session.active ? session.id : '';
+    const isLogged = !activeId || log.some((entry) => entry.id === activeId);
+    const others = log.some((entry) => entry.status === 'running' && entry.id !== activeId);
+    if (isLogged && !others) return log;
+
+    const complete = isLogged ? log : [createSessionEntry(session), ...log];
+    const result = settleLog(complete, activeId, nowMs, lastEnded);
     finished = result.finished;
     return result.log;
   });
   return finished;
+}
+
+/** What was being set up or written in the popup when it closed. */
+export async function getDrafts() {
+  const data = await chrome.storage.local.get([STUDY_DRAFT_KEY, RESULT_DRAFT_KEY]);
+  return { study: data[STUDY_DRAFT_KEY] || null, result: data[RESULT_DRAFT_KEY] || null };
+}
+
+export async function saveStudyDraft(plan) {
+  await chrome.storage.local.set({ [STUDY_DRAFT_KEY]: plan });
+}
+
+export async function clearStudyDraft() {
+  await chrome.storage.local.remove(STUDY_DRAFT_KEY);
+}
+
+export async function saveResultDraft(id, text) {
+  await chrome.storage.local.set({ [RESULT_DRAFT_KEY]: { id, text } });
+}
+
+export async function clearResultDraft() {
+  await chrome.storage.local.remove(RESULT_DRAFT_KEY);
 }

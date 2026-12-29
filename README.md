@@ -7,7 +7,7 @@ A Chrome extension that blocks distracting websites, or makes you wait a few sec
 ## Install
 
 1. [Download the ZIP](https://github.com/iamArham10/focus-extension/archive/refs/heads/main.zip) and unzip it, or clone this repository.
-2. Open `chrome://extensions`. This also works in Chromium, Brave and Edge.
+2. Open `chrome://extensions`. This also works in Chromium, Brave and Edge, version 120 or newer.
 3. Turn on **Developer mode** in the top right.
 4. Click **Load unpacked** and pick the unzipped folder, the one with `manifest.json` in it.
 5. Choose which sites to block or pause on the setup page that opens.
@@ -26,10 +26,10 @@ Keep the folder where it is. Chrome loads the extension from there.
   - *Normal*: blocked sites open on breaks, and you can stop any time.
   - *Locked*: blocked sites open on breaks, but you can't stop early.
   - *Strict*: blocked and paused sites don't open at all until the session ends, not even on breaks. If you also pause every website, the ones you haven't listed still just make you wait.
-- **Never open**: a setting that keeps blocked sites shut outside sessions too: no "open for 5 minutes" button, no snooze. Find it in Settings, under Blocking.
-- **Work log**: every session is saved with the type of work, an optional note and how long you focused. Add past work by hand, edit entries, and download it all as a CSV file.
+- **Never open**: a setting that keeps blocked sites shut outside sessions too, and turns blocking on: no "open for 5 minutes" button, no snooze. Find it in Settings, under Blocking.
+- **Work log**: every session of a minute or longer is saved with the type of work, an optional note and how long you focused. Add past work by hand, edit entries, and download it all as a CSV file.
 - **Daily goal** and how many days in a row you met it.
-- **Nothing gets lost**: your popup choices, a running session and the log survive closing the popup or the browser. Export puts settings, stats and the log in one file.
+- **Saved as you go**: your popup choices, half-written notes, a running session and the log survive closing the popup or the browser. Export puts settings, stats and the log in one file.
 - **Schedules** that turn blocking on at set times.
 - **Snooze** everything for 5 minutes.
 
@@ -75,11 +75,11 @@ You can change the first two at `chrome://extensions/shortcuts`.
 
 ## Limits
 
-Strict mode covers normal browsing in this browser. It can't stop you from removing the extension, using another browser, or using an incognito window unless you allow the extension there.
+Strict mode covers normal browsing in this browser. It can't stop you from removing the extension, using another browser, or using an incognito window. If you allow Still in incognito, blocked sites may show a Chrome error there instead of Still's blocked page.
 
 ## Privacy
 
-There is no account, no tracking and no server. Settings, stats and the work log stay in your browser. Site stats are deleted after 30 days, and the work log stays until you delete it. The extension needs access to all websites so it can show the pause screen on any site you choose.
+There is no account, no tracking and no server. Settings, stats and the work log stay in your browser. Site stats are deleted after 30 days, and the work log stays until you delete it. The extension needs access to all websites so it can block or pause any site you choose.
 
 ## Development
 
@@ -87,6 +87,6 @@ There is no build step and nothing to install. Edit the files, then click reload
 
 ```bash
 npm test         # unit tests
-npm run verify   # manifest, icon and file checks
+npm run verify   # manifest, icons, and that every file and element used exists
 npm run icons    # regenerate the icons
 ```

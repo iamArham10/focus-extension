@@ -4,8 +4,8 @@
 
 import { DEFAULT_MESSAGE, FRICTION_CONFIRM_PHRASE } from '../shared/defaults.js';
 import { drawSessionDial } from '../shared/dial.js';
-import { evaluateUrl, getDomainPassKey } from '../shared/matcher.js';
-import { applyTheme, formatCountdown } from '../shared/ui.js';
+import { evaluateUrl, getBlockedPageTarget, getDomainPassKey } from '../shared/matcher.js';
+import { applyTheme, formatCountdown, getPhaseName } from '../shared/ui.js';
 
 const BACK_BOUNCE_KEY = 'still_back_bounce';
 const RELOAD_ON = ['session', 'snoozeUntil', 'blocking', 'categories', 'subpathRules', 'customRules', 'theme'];
@@ -35,30 +35,6 @@ const els = {
 
 let sessionTickerId = null;
 let passTickerId = null;
-
-function extractSafeTargetUrl() {
-  const href = window.location.href;
-  const marker = '?target=';
-  const idx = href.indexOf(marker);
-  if (idx === -1) return null;
-
-  let raw = href.slice(idx + marker.length);
-  if (/^https?%3A/i.test(raw)) {
-    try {
-      raw = decodeURIComponent(raw);
-    } catch {
-      return null;
-    }
-  }
-
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
 
 function wireCoreActions() {
   els.closeTabBtn.addEventListener('click', async () => {
@@ -160,7 +136,8 @@ async function init() {
   configureGoBackButton();
   watchForChanges();
 
-  const targetUrl = extractSafeTargetUrl();
+  const target = getBlockedPageTarget(window.location.href);
+  const targetUrl = target ? new URL(target) : null;
   const domain = targetUrl ? targetUrl.hostname.replace(/^www\./, '') : 'This site';
   const domainKey = targetUrl ? getDomainPassKey(targetUrl.hostname) : '';
   const pathPart = targetUrl && targetUrl.pathname !== '/' ? targetUrl.pathname : '';
@@ -223,10 +200,9 @@ async function init() {
 
   // Study session countdown
   if (modes.activeSession) {
-    const { onBreak, part, parts, phaseEndsAt } = modes.phase;
-    const name = onBreak ? 'Break' : parts > 1 ? `Focus ${part} of ${parts}` : 'Focus';
+    const { phaseEndsAt } = modes.phase;
     els.sessionPanel.classList.remove('hidden');
-    els.sessionName.textContent = name;
+    els.sessionName.textContent = getPhaseName(modes.phase);
     const updateTimer = () => {
       const left = phaseEndsAt - Date.now();
       els.sessionTimer.textContent = formatCountdown(left);
@@ -253,11 +229,11 @@ async function init() {
     els.closeTabBtn.classList.remove('btn-primary');
     els.openSiteBtn.addEventListener('click', () => window.location.replace(targetUrl.href));
   } else if (modes.passesDisabled) {
-    els.lockedNotice.textContent = !modes.activeSession
-      ? 'You set blocked sites to never open.'
-      : modes.sessionStrict || modes.neverOpen
-        ? "This site won't open until the session ends."
-        : 'This site stays blocked until the next break or the end of the session.';
+    const breakWillOpenIt =
+      modes.activeSession && !modes.sessionStrict && !modes.neverOpen && modes.phase.part < modes.phase.parts;
+    if (modes.neverOpen) els.lockedNotice.textContent = 'You set blocked sites to never open.';
+    else if (breakWillOpenIt) els.lockedNotice.textContent = "You can't open this site until the next break.";
+    else els.lockedNotice.textContent = "You can't open this site during the session.";
   } else if (isActuallyBlocked && !isSubpathBlock) {
     els.emergencySection.classList.remove('hidden');
     setupEmergencyPass(config.blocking.strictness, domainKey, targetUrl.href);
@@ -363,7 +339,6 @@ function setupEmergencyPass(strictness, domainKey, fullUrl) {
       const res = await chrome.runtime.sendMessage({
         type: 'GRANT_PASS',
         targetUrl: fullUrl,
-        durationMs: 5 * 60 * 1000,
         passType: 'block'
       });
 

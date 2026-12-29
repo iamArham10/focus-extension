@@ -4,10 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Still</title>
+  <script src="../shared/theme.js"></script>
   <link rel="stylesheet" href="../shared/styles/tokens.css">
   <link rel="stylesheet" href="popup.css">
 </head>
-<body>
+<body class="loading">
   <div class="face">
     <header class="header">
       <strong>Still</strong>
@@ -15,7 +16,7 @@
       <button id="openOptionsBtn" type="button" class="btn-link">Settings</button>
     </header>
 
-    <div id="dial" class="dial">
+    <div id="dial" class="dial" tabindex="-1">
       <svg id="dialSvg" aria-hidden="true"></svg>
       <div class="dial-text">
         <div id="sessionPhase"></div>
@@ -51,6 +52,7 @@
     <div class="plan-row">
       <label id="customMinutesField" class="hidden">
         <input id="customMinutesInput" type="number" min="1" max="480" required aria-label="Minutes to study">
+        <span aria-hidden="true">min</span>
       </label>
       <label id="splitField">
         <span id="splitWord">Split</span>
@@ -75,8 +77,8 @@
 
   <div class="row">
     <div class="row-text">
-      <div id="siteDomain" class="row-title">Loading…</div>
-      <div id="siteHint" class="hint">Current tab</div>
+      <div id="siteDomain" class="row-title"></div>
+      <div id="siteHint" class="hint"></div>
     </div>
     <div id="siteControl" class="choice" role="group" aria-label="Rule for current website">
       <button type="button" data-action="allow" aria-pressed="false">Allow</button>
@@ -104,7 +106,7 @@
         <span id="pauseSubtitle"></span>
         <select id="pauseScopeSelect" class="inline-select" aria-label="Which sites to pause">
           <option value="selected">selected sites</option>
-          <option value="all">every site</option>
+          <option value="all">every website</option>
         </select>
       </div>
     </div>

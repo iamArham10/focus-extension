@@ -152,7 +152,7 @@ export const MINDFUL_PROMPTS = [
   'Will you be glad you opened this?'
 ];
 
-export const FRICTION_CONFIRM_PHRASE = 'I choose to pause my focus';
+export const FRICTION_CONFIRM_PHRASE = 'I want to open this site anyway';
 
 const VALID_THEMES = new Set(['system', 'light', 'dark']);
 const VALID_STRICTNESS = new Set(['gentle', 'friction', 'locked', 'strict']);
@@ -162,12 +162,18 @@ const VALID_RULE_ACTIONS = new Set(['block', 'pause', 'allow']);
 const VALID_CAT_ACTIONS = new Set(['block', 'pause']);
 const VALID_TIME_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
 
-export const DEFAULT_MESSAGE = 'Stay with what matters right now.';
+export const DEFAULT_MESSAGE = 'You blocked this site so you could focus.';
+const OLD_DEFAULT_MESSAGE = 'Stay with what matters right now.'; // Saved by earlier versions
+export const MAX_MESSAGE_LENGTH = 140;
 export const MAX_CUSTOM_RULES = 500;
 export const DEFAULT_WORK_TYPES = ['Study', 'Coding', 'Writing', 'Reading', 'Admin'];
 export const MAX_WORK_TYPES = 20;
 export const MAX_TYPE_LENGTH = 24;
-const MAX_SESSION_MINUTES = 480;
+export const MAX_NOTE_LENGTH = 200;
+export const MAX_SCHEDULE_NAME_LENGTH = 60;
+export const MAX_REDIRECT_LENGTH = 500;
+export const MAX_SESSION_MINUTES = 480;
+export const PASS_MINUTES = [0, 5, 15, 30]; // 0 = this visit
 const MIN_PART_MINUTES = 5;
 
 export function createIdleSession() {
@@ -213,7 +219,7 @@ export function sanitizeStudyPlan(raw) {
     breakMinutes: clampInt(raw?.breakMinutes, 1, 60, 5),
     mode: VALID_SESSION_MODES.has(raw?.mode) ? raw.mode : 'normal',
     type: cleanText(raw?.type, MAX_TYPE_LENGTH) || DEFAULT_WORK_TYPES[0],
-    note: cleanText(raw?.note, 200)
+    note: cleanText(raw?.note, MAX_NOTE_LENGTH)
   };
 }
 
@@ -232,7 +238,7 @@ function sanitizeSession(raw) {
     strict,
     id: cleanText(raw.id, 60),
     type: cleanText(raw.type, MAX_TYPE_LENGTH),
-    note: cleanText(raw.note, 200)
+    note: cleanText(raw.note, MAX_NOTE_LENGTH)
   };
 }
 
@@ -327,6 +333,7 @@ export function createDefaultConfig() {
     work: { types: [...DEFAULT_WORK_TYPES], goalMinutes: 0 }, // 0 = no daily goal
     study: { minutes: 60, parts: 2, breakMinutes: 5, mode: 'normal', type: DEFAULT_WORK_TYPES[0], note: '' }, // Last used, prefilled in the popup
     session: createIdleSession(),
+    lastEnded: null, // { id, at } of the last session, so the log has its real end
     snoozeUntil: null
   };
 }
@@ -406,7 +413,7 @@ export function mergeConfig(raw) {
           typeof s.id === 'string' && s.id.trim()
             ? s.id.trim().slice(0, 64)
             : `sched-${cleanSchedules.length + 1}`,
-        name: typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, 60) : 'Schedule',
+        name: typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, MAX_SCHEDULE_NAME_LENGTH) : 'Schedule',
         enabled: Boolean(s.enabled),
         days,
         start,
@@ -434,12 +441,12 @@ export function mergeConfig(raw) {
         ? rawBlocking.strictness
         : base.blocking.strictness,
       mantra:
-        typeof rawBlocking.mantra === 'string' && rawBlocking.mantra.trim()
-          ? rawBlocking.mantra.trim().slice(0, 140)
+        typeof rawBlocking.mantra === 'string' && rawBlocking.mantra.trim() && rawBlocking.mantra !== OLD_DEFAULT_MESSAGE
+          ? rawBlocking.mantra.trim().slice(0, MAX_MESSAGE_LENGTH)
           : base.blocking.mantra,
       customRedirectUrl:
         typeof rawBlocking.customRedirectUrl === 'string'
-          ? rawBlocking.customRedirectUrl.trim().slice(0, 500)
+          ? rawBlocking.customRedirectUrl.trim().slice(0, MAX_REDIRECT_LENGTH)
           : ''
     },
     pause: {
@@ -462,7 +469,7 @@ export function mergeConfig(raw) {
           ? rawPause.showTopProgressBar
           : base.pause.showTopProgressBar,
       defaultPassMinutes:
-        Number.isFinite(defaultPassMin) && [0, 5, 15, 30].includes(defaultPassMin)
+        Number.isFinite(defaultPassMin) && PASS_MINUTES.includes(defaultPassMin)
           ? defaultPassMin
           : base.pause.defaultPassMinutes,
       skipSearchEngines:
@@ -484,6 +491,9 @@ export function mergeConfig(raw) {
     },
     study: raw.study && typeof raw.study === 'object' ? sanitizeStudyPlan(raw.study) : base.study,
     session: sanitizeSession(raw.session),
+    lastEnded: Number.isFinite(raw.lastEnded?.at)
+      ? { id: cleanText(raw.lastEnded.id, 60), at: raw.lastEnded.at }
+      : null,
     snoozeUntil: typeof raw.snoozeUntil === 'number' ? raw.snoozeUntil : null
   };
 }

@@ -264,6 +264,12 @@ main > .notice {
   flex: 0 0 170px;
 }
 
+.field input,
+.field select {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .field-wide input {
   flex: 1;
   min-width: 0;
@@ -531,16 +537,26 @@ h3 {
 
 .toast {
   position: fixed;
-  right: 24px;
   bottom: 24px;
+  left: 24px; /* Not on the right, where lists have their buttons */
+  max-width: calc(100vw - 48px);
   padding: 11px 16px;
   border-radius: var(--radius);
   background: var(--chosen);
   color: var(--on-chosen);
   font-weight: 550;
+  pointer-events: none;
 }
 
 @media (max-width: 800px) {
+  /* The page fills the width here, so the bottom corners have buttons too */
+  .toast {
+    top: 12px;
+    right: 12px;
+    bottom: auto;
+    left: auto;
+  }
+
   .layout {
     grid-template-columns: minmax(0, 1fr);
     gap: 28px;
@@ -594,5 +610,38 @@ h3 {
   .field-wide label,
   .field-wide input {
     flex: none;
+  }
+}
+
+/* Also what a 1280px window at 400% zoom gets */
+@media (max-width: 420px) {
+  .work-form .field {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  .work-form .field:not(.field-wide) label {
+    flex: none;
+  }
+
+  .work-form .field-wide {
+    align-items: stretch;
+  }
+
+  .work-day tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .table.work-day tbody td {
+    border: 0;
+  }
+
+  .work-day .work-time {
+    grid-column: 1 / -1;
+    width: auto;
+    padding-bottom: 0;
   }
 }

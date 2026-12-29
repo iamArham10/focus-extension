@@ -3,13 +3,12 @@
  * Pure functions only. Storage lives in storage.js.
  */
 
-import { cleanText, DEFAULT_WORK_TYPES, MAX_TYPE_LENGTH } from './defaults.js';
-import { getDayKey, getFocusedMs } from './schedule.js';
+import { cleanText, DEFAULT_WORK_TYPES, MAX_NOTE_LENGTH, MAX_TYPE_LENGTH } from './defaults.js';
+import { EARLY_SKEW_MS, getDayKey, getFocusedMs } from './schedule.js';
 
-const MAX_NOTE_LENGTH = 200;
 const MAX_ENTRY_MINUTES = 24 * 60;
 const MAX_ENTRIES = 20_000;
-const END_SKEW_MS = 1500; // Alarms can fire slightly early
+const MAX_ENTRY_SPAN_MS = 48 * 3_600_000; // With breaks
 const VALID_STATUS = new Set(['running', 'done', 'stopped', 'manual']);
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -22,13 +21,14 @@ export function sanitizeEntry(raw) {
   if (status !== 'running' && (minutes < 1 || minutes > MAX_ENTRY_MINUTES)) return null;
 
   const endedAt = Number(raw.endedAt);
+  const endIsValid = endedAt >= startedAt && endedAt <= startedAt + MAX_ENTRY_SPAN_MS;
   const entry = {
     id: cleanText(raw.id, 60) || `work-${startedAt}`,
     type: cleanText(raw.type, MAX_TYPE_LENGTH) || DEFAULT_WORK_TYPES[0],
     note: cleanText(raw.note, MAX_NOTE_LENGTH),
     result: cleanText(raw.result, MAX_NOTE_LENGTH),
     startedAt,
-    endedAt: status === 'running' ? null : endedAt >= startedAt ? endedAt : startedAt + minutes * 60_000,
+    endedAt: status === 'running' ? null : endIsValid ? endedAt : startedAt + minutes * 60_000,
     minutes,
     status,
     askResult: Boolean(raw.askResult)
@@ -57,10 +57,11 @@ export function createSessionEntry(session) {
 
 /**
  * Finishes every running entry except the session that is on now. It works from the clock, so it
- * gives the same answer if the browser was closed when the session ended.
+ * gives the same answer if the browser was closed when the session ended. `lastEnded` has the real
+ * end of a session that was stopped, in case the browser closed before that was logged.
  * A session stopped within its first minute was probably a mistake, so it isn't kept.
  */
-export function settleLog(log, activeSessionId, nowMs) {
+export function settleLog(log, activeSessionId, nowMs, lastEnded = null) {
   const finished = [];
   const next = [];
   for (const entry of log) {
@@ -68,8 +69,9 @@ export function settleLog(log, activeSessionId, nowMs) {
       next.push(entry);
       continue;
     }
-    const completed = nowMs + END_SKEW_MS >= entry.endsAt;
-    const endedAt = completed ? entry.endsAt : nowMs;
+    const stoppedAt = lastEnded?.id === entry.id ? Math.min(lastEnded.at, nowMs) : nowMs;
+    const completed = stoppedAt + EARLY_SKEW_MS >= entry.endsAt;
+    const endedAt = completed ? entry.endsAt : stoppedAt;
     const done = sanitizeEntry({
       ...entry,
       endedAt,

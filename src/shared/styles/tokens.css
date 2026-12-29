@@ -349,3 +349,13 @@ select:disabled {
 .hidden {
   display: none !important;
 }
+
+::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
+/* Until the page is filled in, so it never shows the wrong state first */
+.loading > * {
+  visibility: hidden;
+}
