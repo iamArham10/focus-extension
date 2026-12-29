@@ -140,6 +140,7 @@ input[type="checkbox"].switch:checked {
 input[type="text"],
 input[type="number"],
 input[type="time"],
+input[type="date"],
 select {
   height: 36px;
   padding: 0 10px;

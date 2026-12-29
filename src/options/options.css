@@ -329,6 +329,78 @@ legend {
   border-color: var(--danger);
 }
 
+/* Work log */
+h3 {
+  margin: 0 0 14px;
+  font-size: 17px;
+}
+
+.log-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.work-form {
+  margin-bottom: 24px;
+  padding: 18px;
+  border-radius: var(--radius);
+  background: var(--track);
+}
+
+.work-form .actions {
+  margin: 18px 0 0;
+}
+
+.work-day {
+  margin-bottom: 28px;
+}
+
+.work-day caption {
+  padding-bottom: 8px;
+  font-weight: 650;
+  text-align: left;
+}
+
+.work-day caption span {
+  float: right;
+}
+
+.work-day td {
+  vertical-align: top;
+}
+
+.work-time {
+  width: 170px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.work-minutes,
+.work-edit {
+  width: 76px;
+  font-variant-numeric: tabular-nums;
+  text-align: right !important;
+}
+
+.work-edit {
+  width: 52px;
+}
+
+#workTypes {
+  margin-bottom: 14px;
+}
+
+#workTypes td {
+  padding: 8px 0;
+}
+
+.bar.bar-thin {
+  height: 4px;
+  margin-top: 6px;
+}
+
 /* Pause preview */
 .with-preview {
   display: grid;
@@ -493,6 +565,14 @@ legend {
 }
 
 @media (max-width: 600px) {
+  .work-form .field:not(.field-wide) label {
+    flex-basis: 124px;
+  }
+
+  .work-time {
+    width: 96px;
+  }
+
   .with-preview {
     grid-template-columns: 1fr;
   }

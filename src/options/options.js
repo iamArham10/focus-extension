@@ -6,19 +6,24 @@ import {
   CATEGORY_CATALOG,
   DEFAULT_MESSAGE,
   MAX_CUSTOM_RULES,
+  MAX_WORK_TYPES,
   SUBPATH_PRESETS,
   createDefaultConfig,
   mergeConfig
 } from '../shared/defaults.js';
 import { evaluateUrl, normalizePattern } from '../shared/matcher.js';
-import { getEffectiveModes, parseTimeToMinutes } from '../shared/schedule.js';
-import { getStats, getTodayKey } from '../shared/storage.js';
-import { applyTheme } from '../shared/ui.js';
+import { getDayKey, getEffectiveModes, parseTimeToMinutes } from '../shared/schedule.js';
+import { getStats, getWorkLog } from '../shared/storage.js';
+import { applyTheme, formatLength } from '../shared/ui.js';
+import { getEntryMinutes, getMinutesByDay, getStreak, toCsv } from '../shared/worklog.js';
 
 let config = null;
 let welcomeDraft = null;
 let modes = null;
 let stats = {};
+let workLog = [];
+let editingWork = null; // The log entry open in the form, or null for a new one
+let workShown = 50;
 let activeTab = 'sites';
 let ruleFilter = 'all';
 const expandedCategories = new Set();
@@ -26,6 +31,7 @@ let toastTimer = null;
 const armedConfirmTimers = new Map();
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const GOAL_OPTIONS = [0, 30, 60, 120, 180, 240, 300, 360, 480];
 const PAUSE_DURATIONS = [3, 5, 10, 15, 30];
 const PASS_OPTIONS = [
   { label: '5 minutes', value: 5 },
@@ -109,6 +115,30 @@ const els = {
   kpiContinued: document.getElementById('kpiContinued'),
   weekChart: document.getElementById('weekChart'),
   topDomainsList: document.getElementById('topDomainsList'),
+  goalSelect: document.getElementById('goalSelect'),
+  goalStatus: document.getElementById('goalStatus'),
+  workTotals: document.getElementById('workTotals'),
+  logTypeFilter: document.getElementById('logTypeFilter'),
+  logPeriodFilter: document.getElementById('logPeriodFilter'),
+  addWorkBtn: document.getElementById('addWorkBtn'),
+  downloadCsvBtn: document.getElementById('downloadCsvBtn'),
+  workForm: document.getElementById('workForm'),
+  workFormTitle: document.getElementById('workFormTitle'),
+  workDate: document.getElementById('workDate'),
+  workStart: document.getElementById('workStart'),
+  workMinutes: document.getElementById('workMinutes'),
+  workType: document.getElementById('workType'),
+  workNote: document.getElementById('workNote'),
+  workResult: document.getElementById('workResult'),
+  workError: document.getElementById('workError'),
+  cancelWorkBtn: document.getElementById('cancelWorkBtn'),
+  deleteWorkBtn: document.getElementById('deleteWorkBtn'),
+  workEntries: document.getElementById('workEntries'),
+  moreWorkBtn: document.getElementById('moreWorkBtn'),
+  workTypes: document.getElementById('workTypes'),
+  addTypeForm: document.getElementById('addTypeForm'),
+  newTypeInput: document.getElementById('newTypeInput'),
+  clearLogBtn: document.getElementById('clearLogBtn'),
   exportBtn: document.getElementById('exportBtn'),
   importBtn: document.getElementById('importBtn'),
   importInput: document.getElementById('importInput'),
@@ -170,14 +200,16 @@ async function persistConfig(toastMsg = 'Saved') {
 }
 
 async function refreshStateFromBackground() {
-  const [stateRes, allStats] = await Promise.all([
+  const [stateRes, allStats, log] = await Promise.all([
     chrome.runtime.sendMessage({ type: 'GET_STATE' }),
-    getStats()
+    getStats(),
+    getWorkLog()
   ]);
   if (!stateRes?.ok) return;
   config = stateRes.config;
   modes = stateRes.modes;
   stats = allStats;
+  workLog = log;
   const hash = window.location.hash.replace(/^#/, '');
   if (config.onboarded && hash !== 'welcome' && !els.welcomeView.classList.contains('hidden')) {
     showWelcome(false);
@@ -187,7 +219,7 @@ async function refreshStateFromBackground() {
 }
 
 function setActiveTab(tabName) {
-  const validTabs = ['sites', 'pause', 'focus', 'insights'];
+  const validTabs = ['sites', 'pause', 'focus', 'log', 'insights'];
   const nextTab = validTabs.includes(tabName) ? tabName : 'sites';
   if (nextTab !== activeTab) window.scrollTo(0, 0);
   activeTab = nextTab;
@@ -655,15 +687,16 @@ function renderInsightsTab() {
   let totalFocused = 0;
   let totalContinued = 0;
   const domainTotals = {};
+  const loggedByDay = getMinutesByDay(workLog);
 
   for (let i = 6; i >= 0; i--) {
     const d = new Date(now);
     d.setDate(now.getDate() - i);
-    const key = getTodayKey(d.getTime());
+    const key = getDayKey(d.getTime());
     const bucket = stats[key] || { resisted: 0, blocked: 0, continued: 0, focusedMinutes: 0, domains: {} };
     const stopped = (bucket.resisted || 0) + (bucket.blocked || 0);
     totalStopped += stopped;
-    totalFocused += bucket.focusedMinutes || 0;
+    totalFocused += (loggedByDay[key] || 0) + (bucket.focusedMinutes || 0); // The second is from before the log
     totalContinued += bucket.continued || 0;
 
     for (const [dom, counts] of Object.entries(bucket.domains || {})) {
@@ -679,8 +712,8 @@ function renderInsightsTab() {
   }
 
   els.kpiResisted.textContent = String(totalStopped);
-  els.kpiTimeSaved.textContent = `${totalStopped * 4} min`;
-  els.kpiFocused.textContent = `${totalFocused} min`;
+  els.kpiTimeSaved.textContent = formatLength(totalStopped * 4);
+  els.kpiFocused.textContent = formatLength(totalFocused);
   els.kpiContinued.textContent = String(totalContinued);
 
   const maxVal = Math.max(1, ...days.map((d) => d.stopped));
@@ -731,6 +764,205 @@ function renderInsightsTab() {
   els.topDomainsList.replaceChildren(head, body);
 }
 
+function getLoggedTypes() {
+  return [...new Set([...config.work.types, ...workLog.map((e) => e.type)])];
+}
+
+function formatTime(ms) {
+  return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function daysAgoKey(days) {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return getDayKey(d.getTime());
+}
+
+function renderGoal() {
+  const { goalMinutes } = config.work;
+  const goals = [...new Set([...GOAL_OPTIONS, goalMinutes])].sort((a, b) => a - b);
+  fillSelect(
+    els.goalSelect,
+    goals.map((min) => ({ value: min, label: min === 0 ? 'No goal' : formatLength(min) })),
+    goalMinutes
+  );
+  const byDay = getMinutesByDay(workLog);
+  const today = byDay[getDayKey()] || 0;
+  const streak = getStreak(byDay, goalMinutes);
+  els.goalStatus.classList.toggle('hidden', goalMinutes === 0);
+  els.goalStatus.textContent =
+    (today >= goalMinutes ? `Goal met, ${formatLength(today)} today.` : `${formatLength(today)} of ${formatLength(goalMinutes)} today.`) +
+    (streak > 1 ? ` ${streak} days in a row.` : '');
+}
+
+function renderWorkTotals() {
+  const todayKey = getDayKey();
+  const weekKey = daysAgoKey(6);
+  const totals = new Map();
+  for (const entry of workLog) {
+    const day = getDayKey(entry.startedAt);
+    if (day < weekKey) continue;
+    const row = totals.get(entry.type) || { today: 0, week: 0 };
+    const minutes = getEntryMinutes(entry);
+    row.week += minutes;
+    if (day === todayKey) row.today += minutes;
+    totals.set(entry.type, row);
+  }
+  const rows = [...totals].filter(([, t]) => t.week > 0).sort((a, b) => b[1].week - a[1].week);
+  if (rows.length === 0) {
+    els.workTotals.replaceChildren(
+      el('tbody', {}, el('tr', {}, el('td', { className: 'muted' }, 'Nothing in the last 7 days.')))
+    );
+    return;
+  }
+
+  const most = rows[0][1].week;
+  const head = ['Type', 'Today', 'Last 7 days'].map((text) => el('th', { scope: 'col' }, text));
+  const body = rows.map(([type, { today, week }]) => {
+    const bar = el('div', { className: 'bar bar-thin' });
+    bar.style.width = `${(week / most) * 100}%`;
+    return el('tr', {}, el('td', {}, type, bar), el('td', {}, formatLength(today)), el('td', {}, formatLength(week)));
+  });
+  const sum = (key) => formatLength(rows.reduce((total, [, t]) => total + t[key], 0));
+  if (rows.length > 1) {
+    body.push(el('tr', {}, el('td', {}, 'Total'), el('td', {}, sum('today')), el('td', {}, sum('week'))));
+  }
+  els.workTotals.replaceChildren(el('thead', {}, el('tr', {}, ...head)), el('tbody', {}, ...body));
+}
+
+function getShownWork() {
+  const type = els.logTypeFilter.value;
+  const days = Number(els.logPeriodFilter.value);
+  const since = days > 0 ? daysAgoKey(days - 1) : '';
+  return workLog.filter((e) => (!type || e.type === type) && getDayKey(e.startedAt) >= since);
+}
+
+function renderWorkEntries() {
+  const entries = getShownWork();
+  const byDay = Map.groupBy(entries.slice(0, workShown), (e) => getDayKey(e.startedAt));
+  const dayTotals = getMinutesByDay(entries);
+
+  const tables = [...byDay].map(([day, items]) => {
+    const date = new Date(items[0].startedAt).toLocaleDateString(undefined, {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long'
+    });
+    const rows = items.map((entry) => {
+      const running = entry.status === 'running';
+      const text = [entry.note, entry.result && `Done: ${entry.result}`, entry.status === 'stopped' && 'Stopped early'];
+      const editBtn = el('button', { type: 'button', id: `work-${entry.id}`, className: 'btn-link' }, 'Edit');
+      editBtn.setAttribute('aria-label', `Edit ${entry.type} at ${formatTime(entry.startedAt)}`);
+      editBtn.addEventListener('click', () => openWorkForm(entry));
+      return el(
+        'tr',
+        {},
+        el('td', { className: 'work-time' }, `${formatTime(entry.startedAt)} to ${running ? 'now' : formatTime(entry.endedAt)}`),
+        el('td', { className: 'rule-pattern' }, entry.type, ...text.filter(Boolean).map((t) => el('small', {}, t))),
+        el('td', { className: 'work-minutes' }, formatLength(getEntryMinutes(entry))),
+        el('td', { className: 'work-edit' }, running ? '' : editBtn)
+      );
+    });
+    return el(
+      'table',
+      { className: 'table work-day' },
+      el('caption', {}, date, el('span', {}, formatLength(dayTotals[day]))),
+      el('tbody', {}, ...rows)
+    );
+  });
+
+  els.workEntries.replaceChildren(
+    ...(tables.length > 0
+      ? tables
+      : [el('p', { className: 'muted' }, workLog.length === 0 ? 'Your first session will show up here.' : 'Nothing matches.')])
+  );
+  els.moreWorkBtn.classList.toggle('hidden', entries.length <= workShown);
+}
+
+function renderWorkTypes() {
+  const { types } = config.work;
+  const rows = types.map((type, index) => {
+    const input = el('input', { type: 'text', id: `work-type-${index}`, maxLength: 24, value: type });
+    input.setAttribute('aria-label', `Rename ${type}`);
+    input.addEventListener('change', async () => {
+      const to = input.value.trim();
+      if (!to || (to.toLowerCase() !== type.toLowerCase() && hasWorkType(to))) {
+        input.value = type;
+        showToast(to ? `You already have ${to}` : 'Give it a name');
+        return;
+      }
+      const res = await chrome.runtime.sendMessage({ type: 'RENAME_WORK_TYPE', from: type, to });
+      if (res?.ok) config = res.config;
+      keepFocus(renderWorkTypes); // The old row still has the old name
+      showToast(res?.ok ? 'Renamed' : res?.error || 'Could not rename it');
+    });
+    const removeBtn = el(
+      'button',
+      { type: 'button', id: `work-type-remove-${index}`, className: 'btn-link', disabled: types.length === 1 },
+      'Remove'
+    );
+    removeBtn.setAttribute('aria-label', `Remove ${type}`);
+    removeBtn.addEventListener('click', async () => {
+      config.work.types = types.filter((t) => t !== type);
+      await persistConfig('Removed');
+      els.newTypeInput.focus();
+    });
+    return el('tr', {}, el('td', {}, input), el('td', { className: 'rule-remove' }, removeBtn));
+  });
+  els.workTypes.replaceChildren(el('tbody', {}, ...rows));
+}
+
+function hasWorkType(name) {
+  return config.work.types.some((t) => t.toLowerCase() === name.toLowerCase());
+}
+
+function renderLogTab() {
+  if (!config) return;
+  const chosen = els.logTypeFilter.value;
+  const types = getLoggedTypes();
+  fillSelect(
+    els.logTypeFilter,
+    [{ value: '', label: 'All types' }, ...types.map((t) => ({ value: t, label: t }))],
+    types.includes(chosen) ? chosen : ''
+  );
+  renderGoal();
+  renderWorkTotals();
+  renderWorkEntries();
+  // Leave a half-typed name alone
+  if (!els.workTypes.contains(document.activeElement)) renderWorkTypes();
+}
+
+/** Opens the form for an entry, or empty for new work that ended about now. */
+function openWorkForm(entry = null) {
+  editingWork = entry;
+  const minutes = entry?.minutes ?? 30;
+  const start = new Date(entry?.startedAt ?? Date.now() - minutes * 60_000);
+  els.workFormTitle.textContent = entry ? 'Edit session' : 'Add past work';
+  els.workDate.value = getDayKey(start.getTime());
+  els.workDate.max = getDayKey();
+  els.workStart.value = `${String(start.getHours()).padStart(2, '0')}:${String(start.getMinutes()).padStart(2, '0')}`;
+  els.workMinutes.value = minutes;
+  const type = entry?.type ?? config.work.types[0];
+  fillSelect(els.workType, getLoggedTypes().map((t) => ({ value: t, label: t })), type);
+  els.workNote.value = entry?.note ?? '';
+  els.workResult.value = entry?.result ?? '';
+  els.workError.classList.add('hidden');
+  disarmConfirm('delete-work');
+  els.deleteWorkBtn.textContent = 'Delete';
+  els.deleteWorkBtn.classList.remove('confirm-armed');
+  els.deleteWorkBtn.classList.toggle('hidden', !entry);
+  els.workForm.classList.remove('hidden');
+  els.workForm.scrollIntoView({ block: 'nearest' });
+  (entry ? els.workResult : els.workDate).focus();
+}
+
+function closeWorkForm() {
+  const back = editingWork && document.getElementById(`work-${editingWork.id}`);
+  editingWork = null;
+  els.workForm.classList.add('hidden');
+  (back || els.addWorkBtn).focus();
+}
+
 /** Lists are rebuilt on every change, so put keyboard focus back on the same control afterwards. */
 function keepFocus(renderFn) {
   const id = document.activeElement?.id;
@@ -748,6 +980,7 @@ function renderAll() {
     renderCustomRules();
     renderPauseTab();
     renderFocusTab();
+    renderLogTab();
     renderInsightsTab();
   });
 }
@@ -832,6 +1065,92 @@ els.replayWelcomeBtn.addEventListener('click', () => {
   }
   window.location.hash = 'welcome';
   showWelcome(true);
+});
+
+els.goalSelect.addEventListener('change', async () => {
+  config.work.goalMinutes = Number(els.goalSelect.value);
+  await persistConfig();
+});
+
+for (const filter of [els.logTypeFilter, els.logPeriodFilter]) {
+  filter.addEventListener('change', () => {
+    workShown = 50;
+    renderWorkEntries();
+  });
+}
+
+els.moreWorkBtn.addEventListener('click', () => {
+  workShown += 100;
+  renderWorkEntries();
+});
+
+els.addWorkBtn.addEventListener('click', () => openWorkForm());
+els.cancelWorkBtn.addEventListener('click', closeWorkForm);
+
+els.workForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  let startedAt = new Date(`${els.workDate.value}T${els.workStart.value}`).getTime();
+  const minutes = Number(els.workMinutes.value);
+  // The form has no seconds, so keep the real ones unless the time was changed
+  if (editingWork && Math.floor(editingWork.startedAt / 60_000) === Math.floor(startedAt / 60_000)) {
+    startedAt = editingWork.startedAt;
+  }
+  if (startedAt + minutes * 60_000 > Date.now() + 60_000) {
+    els.workError.textContent = "That ends in the future. Check the start time and minutes.";
+    els.workError.classList.remove('hidden');
+    return;
+  }
+  const sameTimes = editingWork?.startedAt === startedAt && editingWork?.minutes === minutes;
+  const res = await chrome.runtime.sendMessage({
+    type: 'SAVE_WORK',
+    entry: {
+      id: editingWork?.id ?? `work-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      status: editingWork?.status ?? 'manual',
+      startedAt,
+      endedAt: sameTimes ? editingWork.endedAt : startedAt + minutes * 60_000,
+      minutes,
+      type: els.workType.value,
+      note: els.workNote.value,
+      result: els.workResult.value
+    }
+  });
+  if (!res?.ok) {
+    els.workError.textContent = res?.error || 'Could not save it.';
+    els.workError.classList.remove('hidden');
+    return;
+  }
+  closeWorkForm();
+  showToast('Saved');
+});
+
+els.deleteWorkBtn.addEventListener('click', async () => {
+  if (!requireTwoStepConfirm(els.deleteWorkBtn, 'delete-work', 'Delete', 'Click again to delete')) return;
+  await chrome.runtime.sendMessage({ type: 'DELETE_WORK', id: editingWork.id });
+  closeWorkForm();
+  showToast('Deleted');
+});
+
+els.downloadCsvBtn.addEventListener('click', () => {
+  // The first character tells Excel the file is UTF-8
+  downloadFile(`\uFEFF${toCsv(getShownWork())}`, 'text/csv', `still-work-log-${getDayKey()}.csv`);
+  showToast('Downloaded what is shown here');
+});
+
+els.addTypeForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = els.newTypeInput.value.trim();
+  if (!name) return;
+  if (hasWorkType(name)) {
+    showToast(`You already have ${name}`);
+    return;
+  }
+  if (config.work.types.length >= MAX_WORK_TYPES) {
+    showToast(`You can have up to ${MAX_WORK_TYPES} types`);
+    return;
+  }
+  config.work.types.push(name);
+  els.newTypeInput.value = '';
+  await persistConfig(`Added ${name}`);
 });
 
 els.rulePatternInput.addEventListener('input', () => {
@@ -995,14 +1314,18 @@ els.addScheduleBtn.addEventListener('click', async () => {
   await persistConfig('Schedule added');
 });
 
-els.exportBtn.addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
+function downloadFile(text, type, name) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const a = document.createElement('a');
   a.href = url;
-  a.download = `still-focus-backup-${getTodayKey()}.json`;
+  a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+els.exportBtn.addEventListener('click', () => {
+  const backup = JSON.stringify({ ...config, stats, workLog }, null, 2);
+  downloadFile(backup, 'application/json', `still-focus-backup-${getDayKey()}.json`);
   showToast('Backup exported');
 });
 
@@ -1035,7 +1358,11 @@ els.importInput.addEventListener('change', async () => {
     }
 
     config = mergeConfig(parsed);
-    await persistConfig('Backup imported');
+    if (!(await persistConfig('Backup imported'))) return;
+    // Backups from before the work log only hold settings
+    if (parsed.workLog || parsed.stats) {
+      await chrome.runtime.sendMessage({ type: 'IMPORT_HISTORY', workLog: parsed.workLog, stats: parsed.stats });
+    }
   } catch {
     showToast("Couldn't read that file");
   } finally {
@@ -1051,6 +1378,12 @@ els.clearStatsBtn.addEventListener('click', async () => {
   stats = {};
   renderInsightsTab();
   showToast('Stats cleared');
+});
+
+els.clearLogBtn.addEventListener('click', async () => {
+  if (!requireTwoStepConfirm(els.clearLogBtn, 'clear-log', 'Delete work log', 'Click again to delete it all')) return;
+  await chrome.runtime.sendMessage({ type: 'DELETE_WORK', all: true });
+  showToast('Work log deleted');
 });
 
 els.resetDefaultsBtn.addEventListener('click', async () => {
@@ -1069,6 +1402,11 @@ els.resetDefaultsBtn.addEventListener('click', async () => {
 // Keep Options live-synced when changes happen in Popup or background alarms
 chrome.storage.onChanged.addListener(async (changes, areaName) => {
   if (areaName !== 'local' || !config) return;
+  if (changes.workLog) {
+    workLog = changes.workLog.newValue || [];
+    keepFocus(renderLogTab);
+    renderInsightsTab();
+  }
   if (changes.stats) {
     // A study session adds a minute here every minute. Redrawing the rest would undo half-typed text.
     stats = changes.stats.newValue || {};
@@ -1081,15 +1419,17 @@ chrome.storage.onChanged.addListener(async (changes, areaName) => {
 });
 
 async function init() {
-  const [stateRes, allStats] = await Promise.all([
+  const [stateRes, allStats, log] = await Promise.all([
     chrome.runtime.sendMessage({ type: 'GET_STATE' }),
-    getStats()
+    getStats(),
+    getWorkLog()
   ]);
 
   if (!stateRes?.ok) return;
   config = stateRes.config;
   modes = stateRes.modes;
   stats = allStats;
+  workLog = log;
 
   const hash = window.location.hash.replace(/^#/, '');
   if ((hash === 'welcome' || !config.onboarded) && !modes?.sessionLocked) {

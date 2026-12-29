@@ -14,7 +14,9 @@
 import {
   CATEGORY_CATALOG,
   MAX_CUSTOM_RULES,
+  MAX_TYPE_LENGTH,
   MINDFUL_PROMPTS,
+  cleanText,
   createIdleSession,
   mergeConfig,
   sanitizeStudyPlan
@@ -39,15 +41,20 @@ import {
   getTodayStats,
   grantDomainPass,
   grantTabVisitPass,
+  importStats,
   initializeConfigIfMissing,
+  logSessionEnd,
+  logSessionStart,
   popSavedTabMuteState,
   recordHourlyVisit,
   recordStatEvent,
   revokeAllBlockPasses,
   setLastModes,
   setSavedTabMuteState,
-  updateConfig
+  updateConfig,
+  updateWorkLog
 } from '../shared/storage.js';
+import { sanitizeEntry, sanitizeLog } from '../shared/worklog.js';
 
 const TICK_ALARM = 'still-tick';
 const SESSION_END_ALARM = 'still-session-end';
@@ -326,6 +333,16 @@ async function sweepOpenTabsForBlocking(nowMs = Date.now()) {
   );
 }
 
+/** Runs after blocking is in place, and never fails: the log must not get in the way of blocking. */
+async function finishWorkLog(nowMs) {
+  try {
+    return await logSessionEnd(nowMs);
+  } catch (err) {
+    console.error('[Still] work log error:', err);
+    return [];
+  }
+}
+
 /** Puts a saved config into effect everywhere: rules, badge and open tabs. */
 async function applyConfig(config, nowMs = Date.now()) {
   const modes = getEffectiveModes(config, nowMs);
@@ -335,6 +352,7 @@ async function applyConfig(config, nowMs = Date.now()) {
   await setLastModes(modes);
   await sweepOpenTabsForBlocking(nowMs);
   await broadcastStateChanged();
+  await finishWorkLog(nowMs);
   return { ok: true, config, modes };
 }
 
@@ -416,18 +434,13 @@ async function reconcileTimersAndRules(alarmName = null) {
   const nowMs = Date.now();
   let snoozeJustEnded = false;
   let sessionJustEnded = false;
-  let shouldAwardFocusMinute = false;
 
   const updated = await updateConfig((cfg) => {
-    const modesBefore = getEffectiveModes(cfg, nowMs);
-
-    // Check active Focus Session expiration (tolerate small early-fire alarm skew)
+    // Check whether the session is over (tolerate small early-fire alarm skew)
     if (cfg.session.active && cfg.session.endsAt) {
       if (nowMs + EARLY_SKEW_MS >= cfg.session.endsAt) {
         cfg.session = createIdleSession();
         sessionJustEnded = true;
-      } else if (alarmName === TICK_ALARM && !modesBefore.snoozed && !modesBefore.onBreak) {
-        shouldAwardFocusMinute = true;
       }
     }
 
@@ -439,10 +452,6 @@ async function reconcileTimersAndRules(alarmName = null) {
 
     return cfg;
   });
-
-  if (shouldAwardFocusMinute) {
-    await recordStatEvent('focusedMinutes', '', 1, nowMs);
-  }
 
   await syncRules();
   await updateBadge(updated, nowMs);
@@ -468,8 +477,13 @@ async function reconcileTimersAndRules(alarmName = null) {
     await broadcastStateChanged();
   }
 
+  const finished = await finishWorkLog(nowMs);
   if (sessionJustEnded) {
-    await notify('Study session finished', 'Well done.');
+    const [entry] = finished;
+    await notify(
+      'Session finished',
+      entry ? `${entry.minutes} min of ${entry.type} logged. Open Still to add what you got done.` : 'Well done.'
+    );
   } else if (alarmName === SESSION_PHASE_ALARM) {
     await notifyPhase(updated.session, modesAfter);
   }
@@ -754,7 +768,7 @@ async function handleMessage(message, sender) {
     case 'START_SESSION': {
       if (!trusted) return { ok: false, error: 'Unauthorized' };
 
-      const plan = sanitizeStudyPlan(message);
+      const plan = sanitizeStudyPlan({ ...message, type: message.workType });
       const breakMinutes = plan.parts > 1 ? plan.breakMinutes : 0;
       const strict = plan.mode === 'strict';
       const locked = strict || plan.mode === 'locked';
@@ -773,13 +787,22 @@ async function handleMessage(message, sender) {
           parts: plan.parts,
           breakMinutes,
           locked,
-          strict
+          strict,
+          id: `session-${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
+          type: plan.type,
+          note: plan.note
         };
         return cfg;
       });
       if (locked) await revokeAllBlockPasses(nowMs);
       await scheduleSessionAlarms(updated.session, nowMs);
-      return applyConfig(updated, nowMs);
+      const result = await applyConfig(updated, nowMs);
+      try {
+        await logSessionStart(updated.session);
+      } catch (err) {
+        console.error('[Still] work log error:', err);
+      }
+      return result;
     }
 
     case 'END_SESSION': {
@@ -867,6 +890,52 @@ async function handleMessage(message, sender) {
       return { ok: true };
     }
 
+    case 'SAVE_WORK': {
+      if (!trusted) return { ok: false, error: 'Unauthorized' };
+      const entry = sanitizeEntry(message.entry);
+      if (!entry || entry.status === 'running') return { ok: false, error: 'Check the date and minutes.' };
+      await updateWorkLog((log) => [entry, ...log.filter((e) => e.id !== entry.id)]);
+      return { ok: true };
+    }
+
+    case 'DELETE_WORK': {
+      if (!trusted) return { ok: false, error: 'Unauthorized' };
+      // A running session is still being logged
+      await updateWorkLog((log) => log.filter((e) => e.status === 'running' || (!message.all && e.id !== message.id)));
+      return { ok: true };
+    }
+
+    // The popup's "What did you get done?"
+    case 'SET_WORK_RESULT': {
+      if (!trusted) return { ok: false, error: 'Unauthorized' };
+      await updateWorkLog((log) =>
+        log.map((e) => (e.id === message.id ? { ...e, result: message.result || e.result, askResult: false } : e))
+      );
+      return { ok: true };
+    }
+
+    case 'RENAME_WORK_TYPE': {
+      if (!trusted) return { ok: false, error: 'Unauthorized' };
+      const { from } = message;
+      const to = cleanText(message.to, MAX_TYPE_LENGTH);
+      if (!to) return { ok: false, error: 'Give it a name.' };
+      const config = await updateConfig((cfg) => {
+        cfg.work.types = cfg.work.types.map((type) => (type === from ? to : type));
+        return cfg;
+      });
+      await updateWorkLog((log) => log.map((e) => (e.type === from ? { ...e, type: to } : e)));
+      return { ok: true, config };
+    }
+
+    case 'IMPORT_HISTORY': {
+      if (!trusted) return { ok: false, error: 'Unauthorized' };
+      // Ours come first, so an entry in both keeps the version here
+      await updateWorkLog((log) => [...log, ...sanitizeLog(message.workLog)]);
+      await logSessionEnd(nowMs);
+      await importStats(message.stats);
+      return { ok: true };
+    }
+
     case 'OPEN_OPTIONS': {
       if (!trusted) return { ok: false, error: 'Unauthorized' };
       const hash = message.hash ? `#${String(message.hash).replace(/^#/, '')}` : '';
@@ -907,6 +976,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   try {
     const { config, isFreshInstall } = await initializeConfigIfMissing();
     await applyConfig(config);
+    await reconcileTimersAndRules(); // A session may have ended since, for example during an update
 
     if (details.reason === 'install' && isFreshInstall && !config.onboarded) {
       await chrome.tabs.create({

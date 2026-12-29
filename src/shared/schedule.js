@@ -87,6 +87,22 @@ export function getSessionPhase(session, nowMs = Date.now()) {
   };
 }
 
+/** Focus time from the start of a session until a moment in it, leaving out breaks. */
+export function getFocusedMs(session, untilMs) {
+  const parts = Math.max(1, session.parts || 1);
+  const breakMs = parts > 1 ? (session.breakMinutes || 0) * 60_000 : 0;
+  const focusMs = (session.endsAt - session.startedAt - (parts - 1) * breakMs) / parts;
+  const elapsed = Math.max(0, Math.min(untilMs, session.endsAt) - session.startedAt);
+  const cycles = Math.floor(elapsed / (focusMs + breakMs));
+  return Math.min(parts * focusMs, cycles * focusMs + Math.min(focusMs, elapsed - cycles * (focusMs + breakMs)));
+}
+
+/** The local date, like "2026-12-29". */
+export function getDayKey(ms = Date.now()) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 /**
  * Computes the effective live protection state from config and current time.
  * Locked study sessions always override snooze so protection cannot be weakened.

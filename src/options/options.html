@@ -41,6 +41,7 @@
         <button type="button" class="tab active" role="tab" aria-selected="true" id="tab-button-sites" aria-controls="tab-sites" data-tab="sites">Sites</button>
         <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-pause" aria-controls="tab-pause" data-tab="pause">Pause</button>
         <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-focus" aria-controls="tab-focus" data-tab="focus">Blocking</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-log" aria-controls="tab-log" data-tab="log">Work log</button>
         <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-insights" aria-controls="tab-insights" data-tab="insights">Stats and backup</button>
       </div>
       <button id="replayWelcomeBtn" type="button" class="btn-link">Run setup again</button>
@@ -196,6 +197,57 @@
         <p class="muted">To change these, go to chrome://extensions/shortcuts.</p>
       </section>
 
+      <!-- Work log -->
+      <section id="tab-log" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-button-log">
+        <h2>Time focused</h2>
+        <p class="field">
+          <label for="goalSelect">Daily goal</label>
+          <select id="goalSelect"></select>
+        </p>
+        <p id="goalStatus" role="status"></p>
+        <table id="workTotals" class="table totals"></table>
+
+        <h2>Sessions</h2>
+        <p>Study sessions are added here by themselves. You can add other work too.</p>
+        <div class="log-tools">
+          <select id="logTypeFilter" aria-label="Show type"></select>
+          <select id="logPeriodFilter" aria-label="Show period">
+            <option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="0">All time</option>
+          </select>
+          <button id="addWorkBtn" type="button" class="btn">Add past work</button>
+          <button id="downloadCsvBtn" type="button" class="btn">Download CSV</button>
+        </div>
+
+        <form id="workForm" class="work-form hidden" aria-labelledby="workFormTitle">
+          <h3 id="workFormTitle">Add past work</h3>
+          <p class="field"><label for="workDate">Date</label><input id="workDate" type="date" required></p>
+          <p class="field"><label for="workStart">Start time</label><input id="workStart" type="time" required></p>
+          <p class="field"><label for="workMinutes">Focused minutes</label><input id="workMinutes" type="number" min="1" max="1440" required></p>
+          <p class="field"><label for="workType">Type of work</label><select id="workType"></select></p>
+          <p class="field field-wide"><label for="workNote">Working on</label><input id="workNote" type="text" maxlength="200" placeholder="Optional"></p>
+          <p class="field field-wide"><label for="workResult">Got done</label><input id="workResult" type="text" maxlength="200" placeholder="Optional"></p>
+          <p id="workError" class="error hidden" role="alert"></p>
+          <p class="actions">
+            <button type="submit" class="btn btn-primary">Save</button>
+            <button id="cancelWorkBtn" type="button" class="btn">Cancel</button>
+            <button id="deleteWorkBtn" type="button" class="btn-link">Delete</button>
+          </p>
+        </form>
+
+        <div id="workEntries"></div>
+        <button id="moreWorkBtn" type="button" class="btn hidden">Show more</button>
+
+        <h2>Types of work</h2>
+        <p>Pick one of these in the toolbar popup. Removing one keeps its sessions.</p>
+        <table id="workTypes" class="table"></table>
+        <form id="addTypeForm" class="add-rule">
+          <input id="newTypeInput" type="text" maxlength="24" aria-label="New type of work" placeholder="New type, like Design" required>
+          <button type="submit" class="btn">Add</button>
+        </form>
+      </section>
+
       <!-- Stats and backup -->
       <section id="tab-insights" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-button-insights">
         <h2>Last 7 days</h2>
@@ -213,18 +265,20 @@
 
         <h2>Sites</h2>
         <table id="topDomainsList" class="table totals"></table>
-        <p class="muted">Stats are kept on this computer for 30 days.</p>
+        <p class="muted">Site stats are kept on this computer for 30 days. Your work log stays until you delete it.</p>
 
         <h2>Backup</h2>
+        <p>One file with your settings, stats and work log.</p>
         <p class="actions">
-          <button id="exportBtn" type="button" class="btn">Export settings</button>
-          <button id="importBtn" type="button" class="btn">Import settings</button>
+          <button id="exportBtn" type="button" class="btn">Export</button>
+          <button id="importBtn" type="button" class="btn">Import</button>
           <input id="importInput" type="file" accept="application/json" class="sr-only" tabindex="-1" aria-hidden="true">
         </p>
 
         <h2>Reset</h2>
         <p class="actions">
           <button id="clearStatsBtn" type="button" class="btn">Clear stats</button>
+          <button id="clearLogBtn" type="button" class="btn">Delete work log</button>
           <button id="resetDefaultsBtn" type="button" class="btn">Reset all settings</button>
         </p>
       </section>

@@ -11,7 +11,7 @@
   <div class="face">
     <header class="header">
       <strong>Still</strong>
-      <span id="todayStats"></span>
+      <button id="todayStats" type="button" class="btn-link" title="Open work log"></button>
       <button id="openOptionsBtn" type="button" class="btn-link">Settings</button>
     </header>
 
@@ -24,7 +24,18 @@
       </div>
     </div>
 
+    <form id="finishForm" class="finish hidden">
+      <div id="finishStatus"></div>
+      <div id="finishTitle" class="finish-title"></div>
+      <div class="finish-row">
+        <input id="resultInput" type="text" maxlength="200" autocomplete="off" placeholder="What did you get done?" aria-label="What did you get done? Optional">
+        <button type="submit" class="btn">Save</button>
+      </div>
+      <button id="skipResultBtn" type="button" class="btn-link">Skip</button>
+    </form>
+
     <div id="sessionCard" class="session-card hidden">
+      <div id="sessionWork" class="session-work"></div>
       <div id="sessionNext"></div>
       <button id="endSessionBtn" type="button" class="btn">End session</button>
     </div>
@@ -49,13 +60,17 @@
         <select id="breakSelect" aria-label="Length of breaks"></select>
       </label>
     </div>
+    <div class="plan-row">
+      <select id="typeSelect" aria-label="Type of work"></select>
+      <input id="noteInput" type="text" maxlength="200" autocomplete="off" placeholder="Working on… (optional)" aria-label="What are you working on? Optional">
+    </div>
     <div id="modeControl" class="choice" role="group" aria-label="How strict the session is">
       <button type="button" data-mode="normal" aria-pressed="false">Normal</button>
       <button type="button" data-mode="locked" aria-pressed="false">Locked</button>
       <button type="button" data-mode="strict" aria-pressed="false">Strict</button>
     </div>
     <p id="modeHint" class="mode-hint"></p>
-    <button type="submit" id="startSessionBtn" class="btn btn-primary start-btn">Start studying</button>
+    <button type="submit" id="startSessionBtn" class="btn btn-primary start-btn">Start</button>
   </form>
 
   <div class="row">

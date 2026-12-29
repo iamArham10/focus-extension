@@ -164,6 +164,9 @@ const VALID_TIME_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
 
 export const DEFAULT_MESSAGE = 'Stay with what matters right now.';
 export const MAX_CUSTOM_RULES = 500;
+export const DEFAULT_WORK_TYPES = ['Study', 'Coding', 'Writing', 'Reading', 'Admin'];
+export const MAX_WORK_TYPES = 20;
+export const MAX_TYPE_LENGTH = 24;
 const MAX_SESSION_MINUTES = 480;
 const MIN_PART_MINUTES = 5;
 
@@ -186,6 +189,20 @@ function clampInt(value, min, max, fallback) {
   return Math.max(min, Math.min(max, Math.round(num)));
 }
 
+/** One line of plain text, cut to length. */
+export function cleanText(value, maxLength) {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, maxLength).trim() : '';
+}
+
+export function sanitizeWorkTypes(raw) {
+  const types = new Map();
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const name = cleanText(item, MAX_TYPE_LENGTH);
+    if (name && !types.has(name.toLowerCase())) types.set(name.toLowerCase(), name);
+  }
+  return types.size > 0 ? [...types.values()].slice(0, MAX_WORK_TYPES) : [...DEFAULT_WORK_TYPES];
+}
+
 /** Turns a requested study plan into valid numbers. Shared by the popup and the service worker. */
 export function sanitizeStudyPlan(raw) {
   const minutes = clampInt(raw?.minutes, 1, MAX_SESSION_MINUTES, 60);
@@ -194,7 +211,9 @@ export function sanitizeStudyPlan(raw) {
     minutes,
     parts,
     breakMinutes: clampInt(raw?.breakMinutes, 1, 60, 5),
-    mode: VALID_SESSION_MODES.has(raw?.mode) ? raw.mode : 'normal'
+    mode: VALID_SESSION_MODES.has(raw?.mode) ? raw.mode : 'normal',
+    type: cleanText(raw?.type, MAX_TYPE_LENGTH) || DEFAULT_WORK_TYPES[0],
+    note: cleanText(raw?.note, 200)
   };
 }
 
@@ -210,7 +229,10 @@ function sanitizeSession(raw) {
     parts: clampInt(raw.parts, 1, MAX_SESSION_MINUTES, 1),
     breakMinutes: clampInt(raw.breakMinutes, 0, 60, 0),
     locked: Boolean(raw.locked) || strict,
-    strict
+    strict,
+    id: cleanText(raw.id, 60),
+    type: cleanText(raw.type, MAX_TYPE_LENGTH),
+    note: cleanText(raw.note, 200)
   };
 }
 
@@ -302,7 +324,8 @@ export function createDefaultConfig() {
         applyPauseAll: false
       }
     ],
-    study: { minutes: 60, parts: 2, breakMinutes: 5, mode: 'normal' }, // Last used, prefilled in the popup
+    work: { types: [...DEFAULT_WORK_TYPES], goalMinutes: 0 }, // 0 = no daily goal
+    study: { minutes: 60, parts: 2, breakMinutes: 5, mode: 'normal', type: DEFAULT_WORK_TYPES[0], note: '' }, // Last used, prefilled in the popup
     session: createIdleSession(),
     snoozeUntil: null
   };
@@ -455,6 +478,10 @@ export function mergeConfig(raw) {
     subpathRules: mergedSubpaths,
     customRules: cleanCustomRules,
     schedules: Array.isArray(raw.schedules) ? cleanSchedules : base.schedules,
+    work: {
+      types: sanitizeWorkTypes(raw.work?.types),
+      goalMinutes: clampInt(raw.work?.goalMinutes, 0, 24 * 60, 0)
+    },
     study: raw.study && typeof raw.study === 'object' ? sanitizeStudyPlan(raw.study) : base.study,
     session: sanitizeSession(raw.session),
     snoozeUntil: typeof raw.snoozeUntil === 'number' ? raw.snoozeUntil : null

@@ -7,10 +7,13 @@
 
 import { mergeConfig } from './defaults.js';
 import { listPatterns } from './matcher.js';
+import { getDayKey } from './schedule.js';
+import { createSessionEntry, mergeStats, sanitizeLog, settleLog } from './worklog.js';
 
 const CONFIG_KEY = 'config';
 const PAUSE_HINT_KEY = 'pauseHint';
 const STATS_KEY = 'stats';
+const WORK_LOG_KEY = 'workLog';
 const SESSION_PASSES_KEY = 'passes';
 const SESSION_TAB_PASSES_KEY = 'tabPasses';
 const SESSION_VISITS_KEY = 'hourlyVisits';
@@ -22,6 +25,7 @@ const MAX_STAT_DAYS = 30;
 const queues = {
   config: Promise.resolve(),
   stats: Promise.resolve(),
+  workLog: Promise.resolve(),
   session: Promise.resolve()
 };
 
@@ -37,14 +41,6 @@ async function runSerialized(bucket, fn) {
   } finally {
     release();
   }
-}
-
-export function getTodayKey(nowMs = Date.now()) {
-  const d = new Date(nowMs);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
 }
 
 /**
@@ -249,7 +245,7 @@ export async function getStats() {
 export async function recordStatEvent(eventType, domain = '', amount = 1, nowMs = Date.now()) {
   return runSerialized('stats', async () => {
     const stats = await getStats();
-    const today = getTodayKey(nowMs);
+    const today = getDayKey(nowMs);
 
     if (!stats[today]) {
       stats[today] = {
@@ -265,7 +261,6 @@ export async function recordStatEvent(eventType, domain = '', amount = 1, nowMs 
     if (eventType === 'resisted') bucket.resisted += amount;
     if (eventType === 'blocked') bucket.blocked += amount;
     if (eventType === 'continued') bucket.continued += amount;
-    if (eventType === 'focusedMinutes') bucket.focusedMinutes += amount;
 
     if (domain && (eventType === 'resisted' || eventType === 'blocked' || eventType === 'continued')) {
       if (!bucket.domains[domain]) {
@@ -276,7 +271,7 @@ export async function recordStatEvent(eventType, domain = '', amount = 1, nowMs 
 
     const oldestKept = new Date(nowMs);
     oldestKept.setDate(oldestKept.getDate() - (MAX_STAT_DAYS - 1));
-    const oldestKey = getTodayKey(oldestKept.getTime());
+    const oldestKey = getDayKey(oldestKept.getTime());
     for (const day of Object.keys(stats)) {
       if (day < oldestKey) delete stats[day];
     }
@@ -288,7 +283,7 @@ export async function recordStatEvent(eventType, domain = '', amount = 1, nowMs 
 
 export async function getTodayStats(nowMs = Date.now()) {
   const stats = await getStats();
-  const today = getTodayKey(nowMs);
+  const today = getDayKey(nowMs);
   return (
     stats[today] || {
       resisted: 0,
@@ -298,4 +293,46 @@ export async function getTodayStats(nowMs = Date.now()) {
       domains: {}
     }
   );
+}
+
+export async function importStats(imported) {
+  return runSerialized('stats', async () => {
+    await chrome.storage.local.set({ [STATS_KEY]: mergeStats(await getStats(), imported) });
+  });
+}
+
+export async function getWorkLog() {
+  const data = await chrome.storage.local.get(WORK_LOG_KEY);
+  return Array.isArray(data[WORK_LOG_KEY]) ? data[WORK_LOG_KEY] : [];
+}
+
+/** Reads, changes and saves the work log as one step. Only the service worker should call this. */
+export async function updateWorkLog(mutator) {
+  return runSerialized('workLog', async () => {
+    const current = await getWorkLog();
+    const updated = sanitizeLog(await mutator(current));
+    if (JSON.stringify(updated) !== JSON.stringify(sanitizeLog(current))) {
+      await chrome.storage.local.set({ [WORK_LOG_KEY]: updated });
+    }
+    return updated;
+  });
+}
+
+/** Logged as soon as it starts, so closing the browser can't lose it. */
+export async function logSessionStart(session) {
+  await updateWorkLog((log) => [createSessionEntry(session), ...log]);
+}
+
+/** Finishes the entry of any session that is no longer on. Returns the entries it finished. */
+export async function logSessionEnd(nowMs = Date.now()) {
+  let finished = [];
+  await updateWorkLog(async (log) => {
+    if (!log.some((entry) => entry.status === 'running')) return log;
+    // Read now rather than passed in: an older config could finish a session that just started
+    const { session } = await getConfig();
+    const result = settleLog(log, session.active ? session.id : '', nowMs);
+    finished = result.finished;
+    return result.log;
+  });
+  return finished;
 }

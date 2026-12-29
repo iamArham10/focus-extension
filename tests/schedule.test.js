@@ -167,7 +167,9 @@ test('sanitizeStudyPlan clamps bad input', () => {
     minutes: 480,
     parts: 4,
     breakMinutes: 1,
-    mode: 'normal'
+    mode: 'normal',
+    type: 'Study',
+    note: ''
   });
   assert.equal(sanitizeStudyPlan({ minutes: 12, parts: 10 }).parts, 2);
 });

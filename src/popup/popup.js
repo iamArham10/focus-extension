@@ -4,12 +4,16 @@
 
 import { sanitizeStudyPlan } from '../shared/defaults.js';
 import { drawDial, drawSessionDial } from '../shared/dial.js';
-import { computeSessionEnd } from '../shared/schedule.js';
-import { applyTheme, formatCountdown } from '../shared/ui.js';
+import { computeSessionEnd, getDayKey } from '../shared/schedule.js';
+import { getWorkLog } from '../shared/storage.js';
+import { applyTheme, formatCountdown, formatLength } from '../shared/ui.js';
+import { getEntryToAskAbout, getMinutesByDay, getStreak } from '../shared/worklog.js';
 
 const PRESET_MINUTES = [30, 60, 120];
 const BREAK_MINUTES = [5, 10, 15, 20, 30];
 const MIN_OFFERED_PART = 10;
+const DRAFT_KEY = 'studyDraft';
+const EDIT_TYPES = ' edit'; // Starts with a space, so it can't be a real type
 
 /** What the chosen mode means for this plan. */
 function describeMode({ mode, parts }) {
@@ -23,6 +27,8 @@ function describeMode({ mode, parts }) {
 
 let state = null;
 let plan = null; // The study session being set up
+let workLog = [];
+let askAbout = null; // The finished session to add a result to
 let customLength = false;
 let timerInterval = null;
 let toastTimer = null;
@@ -44,6 +50,14 @@ const els = {
   breakField: document.getElementById('breakField'),
   splitWord: document.getElementById('splitWord'),
   breakSelect: document.getElementById('breakSelect'),
+  typeSelect: document.getElementById('typeSelect'),
+  noteInput: document.getElementById('noteInput'),
+  startSessionBtn: document.getElementById('startSessionBtn'),
+  finishForm: document.getElementById('finishForm'),
+  finishStatus: document.getElementById('finishStatus'),
+  finishTitle: document.getElementById('finishTitle'),
+  resultInput: document.getElementById('resultInput'),
+  skipResultBtn: document.getElementById('skipResultBtn'),
   modeControl: document.getElementById('modeControl'),
   modeHint: document.getElementById('modeHint'),
   dial: document.getElementById('dial'),
@@ -52,6 +66,7 @@ const els = {
   sessionCard: document.getElementById('sessionCard'),
   sessionPhase: document.getElementById('sessionPhase'),
   sessionTimer: document.getElementById('sessionTimer'),
+  sessionWork: document.getElementById('sessionWork'),
   sessionNext: document.getElementById('sessionNext'),
   endSessionBtn: document.getElementById('endSessionBtn'),
   pauseToggle: document.getElementById('pauseToggle'),
@@ -84,20 +99,18 @@ function formatClock(ms) {
   return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-function formatLength(minutes) {
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  if (hours === 0) return `${minutes} min`;
-  return rest === 0 ? `${hours} h` : `${hours} h ${rest}`;
-}
-
-/** Starts from the last session, made at least as strict as the setting asks for. */
-function createPlan(config) {
-  const next = { ...config.study };
+/** Starts from what was chosen last, made at least as strict as the setting asks for. */
+function createPlan(config, draft) {
+  const next = sanitizeStudyPlan(draft || config.study);
   const { strictness } = config.blocking;
   if (strictness === 'strict') next.mode = 'strict';
   else if (strictness === 'locked' && next.mode === 'normal') next.mode = 'locked';
   return next;
+}
+
+/** Kept on every change, so closing the popup doesn't lose it. */
+function saveDraft() {
+  chrome.storage.local.set({ [DRAFT_KEY]: plan });
 }
 
 function setPressed(button, pressed) {
@@ -143,6 +156,15 @@ function renderStudyForm() {
   els.breakField.classList.toggle('hidden', plan.parts === 1);
   els.splitWord.classList.toggle('hidden', customLength);
 
+  const { types } = state.config.work;
+  if (!types.includes(plan.type)) [plan.type] = types;
+  fillSelect(
+    els.typeSelect,
+    [...types.map((type) => ({ value: type, label: type })), { value: EDIT_TYPES, label: 'Edit types…' }],
+    plan.type
+  );
+  if (document.activeElement !== els.noteInput) els.noteInput.value = plan.note;
+
   for (const btn of els.modeControl.querySelectorAll('button')) {
     setPressed(btn, btn.dataset.mode === plan.mode);
   }
@@ -155,9 +177,9 @@ function renderPlanDial() {
   if (!plan) return;
   const end = computeSessionEnd(Date.now(), plan.minutes, plan.parts, plan.breakMinutes);
   els.dial.classList.remove('running');
-  els.sessionPhase.textContent = 'Study for';
+  els.sessionPhase.textContent = ''; // The small dial only has room for two lines
   els.sessionTimer.textContent = formatLength(plan.minutes);
-  els.dialNote.textContent = `until ${formatClock(end)}`;
+  els.dialNote.textContent = `to ${formatClock(end)}`;
   drawDial(els.dialSvg, plan);
 }
 
@@ -172,6 +194,8 @@ function renderSession() {
   els.dialNote.textContent = modes.sessionStrict ? 'Strict' : modes.sessionLocked ? 'Locked' : '';
   drawSessionDial(els.dialSvg, session);
 
+  els.sessionWork.textContent = [session.type, session.note].filter(Boolean).join(': ');
+
   let next = '';
   if (onBreak) next = modes.breakOpensSites ? 'Blocked sites are open. ' : 'Blocked sites stay blocked. ';
   else if (part < parts) next = `Then a ${session.breakMinutes} min break. `;
@@ -184,11 +208,16 @@ async function sendMsg(payload) {
 }
 
 async function loadState() {
-  const res = await sendMsg({ type: 'GET_STATE' });
+  const [res, log, saved] = await Promise.all([
+    sendMsg({ type: 'GET_STATE' }),
+    getWorkLog(),
+    chrome.storage.local.get(DRAFT_KEY)
+  ]);
   if (!res?.ok) return;
   state = res;
+  workLog = log;
   if (!plan) {
-    plan = createPlan(state.config);
+    plan = createPlan(state.config, saved[DRAFT_KEY]);
     customLength = !PRESET_MINUTES.includes(plan.minutes);
     els.customMinutesInput.value = plan.minutes;
   }
@@ -205,13 +234,53 @@ function renderLiveStatus() {
   if (modes.snoozed && snoozeLeft > 0) {
     els.blockSubtitle.textContent = `Snoozed, ${formatCountdown(snoozeLeft)} left`;
   }
+  renderToday();
   if (modes.activeSession) renderSession();
   else renderPlanDial();
 }
 
+/** Time focused today, against the goal if there is one. */
+function renderToday() {
+  const { config, todayStats } = state;
+  const { goalMinutes } = config.work;
+  const byDay = getMinutesByDay(workLog);
+  const minutes = byDay[getDayKey()] || 0;
+  const streak = getStreak(byDay, goalMinutes);
+
+  let text;
+  if (goalMinutes > 0 && minutes >= goalMinutes) {
+    text = streak > 1 ? `Goal met, ${streak} days in a row` : `Goal met, ${formatLength(minutes)} today`;
+  } else if (goalMinutes > 0) {
+    text = `${formatLength(minutes)} of ${formatLength(goalMinutes)} today`;
+  } else if (minutes > 0) {
+    text = `${formatLength(minutes)} today`;
+  } else {
+    text = `${(todayStats.resisted || 0) + (todayStats.blocked || 0)} stopped today`;
+  }
+  els.todayStats.textContent = text;
+}
+
+/** After a session, the dial gives way to its result. The form below works as always. */
+function renderFinished() {
+  askAbout = state.modes.activeSession ? null : getEntryToAskAbout(workLog);
+  els.finishForm.classList.toggle('hidden', !askAbout);
+  els.dial.classList.toggle('hidden', Boolean(askAbout));
+  els.startSessionBtn.textContent = askAbout ? 'Start again' : 'Start';
+  if (!askAbout) return;
+  els.finishStatus.textContent = askAbout.status === 'done' ? 'Finished' : 'Stopped early';
+  els.finishTitle.textContent = `${formatLength(askAbout.minutes)} of ${askAbout.type}`;
+}
+
+/** Saves the result, if one was written, and stops asking. */
+async function closeFinished(entry, result) {
+  if (!entry) return;
+  els.resultInput.value = '';
+  await sendMsg({ type: 'SET_WORK_RESULT', id: entry.id, result });
+}
+
 function render() {
   if (!state) return;
-  const { config, modes, todayStats, siteState } = state;
+  const { config, modes, siteState } = state;
   applyTheme(config.theme);
 
   // Current Site Quick Control
@@ -279,11 +348,7 @@ function render() {
   els.pauseScopeSelect.value = effectivePauseAll ? 'all' : 'selected';
   els.pauseScopeSelect.classList.toggle('hidden', !config.pause.enabled);
 
-  // Today's stats + snooze button
-  const totalResisted = (todayStats.resisted || 0) + (todayStats.blocked || 0);
-  const focusedMins = todayStats.focusedMinutes || 0;
-  els.todayStats.textContent =
-    focusedMins > 0 ? `${focusedMins} min today` : `${totalResisted} stopped today`;
+  renderFinished();
 
   els.snoozeBtn.classList.toggle('hidden', Boolean(modes.snoozed || modes.passesDisabled || !modes.blockingActive));
   els.resumeSnoozeBtn.classList.toggle('hidden', !modes.snoozed);
@@ -499,15 +564,19 @@ function confirmLockedSession() {
 async function startSession() {
   // Read the box directly: Enter submits before its change event has fired
   if (customLength) plan.minutes = Number(els.customMinutesInput.value);
-  plan = sanitizeStudyPlan(plan);
+  plan = sanitizeStudyPlan({ ...plan, note: els.noteInput.value });
+  saveDraft();
   els.customMinutesInput.value = plan.minutes;
   renderStudyForm();
 
   const approved = await confirmLockedSession();
   if (!approved) return;
 
-  const res = await sendMsg({ type: 'START_SESSION', ...plan });
+  const finished = askAbout; // Cleared as soon as the new session shows
+  const result = els.resultInput.value;
+  const res = await sendMsg({ ...plan, type: 'START_SESSION', workType: plan.type });
   if (!res?.ok) showToast(res?.error || 'Could not start the session');
+  else await closeFinished(finished, result);
   await loadState();
 }
 
@@ -604,6 +673,7 @@ els.lengthControl.addEventListener('click', (e) => {
     els.customMinutesInput.value = plan.minutes;
   }
   renderStudyForm();
+  saveDraft();
   if (customLength) els.customMinutesInput.select();
 });
 
@@ -613,16 +683,56 @@ els.customMinutesInput.addEventListener('input', () => {
   plan.minutes = minutes;
   plan.parts = Math.max(1, Math.round(minutes / 30));
   renderStudyForm();
+  saveDraft();
 });
 
 els.partsSelect.addEventListener('change', () => {
   plan.parts = Number(els.partsSelect.value);
   renderStudyForm();
+  saveDraft();
 });
 
 els.breakSelect.addEventListener('change', () => {
   plan.breakMinutes = Number(els.breakSelect.value);
   renderStudyForm();
+  saveDraft();
+});
+
+els.typeSelect.addEventListener('change', async () => {
+  if (els.typeSelect.value === EDIT_TYPES) {
+    await sendMsg({ type: 'OPEN_OPTIONS', hash: 'log' });
+    window.close();
+    return;
+  }
+  plan.type = els.typeSelect.value;
+  saveDraft();
+});
+
+els.noteInput.addEventListener('input', () => {
+  plan.note = els.noteInput.value;
+  saveDraft();
+});
+
+els.finishForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const written = els.resultInput.value.trim();
+  await finishAsking(written);
+  if (written) showToast('Added to your work log');
+});
+
+els.skipResultBtn.addEventListener('click', () => finishAsking(''));
+
+/** Done with that piece of work, so its note doesn't carry over to the next one. */
+async function finishAsking(result) {
+  await closeFinished(askAbout, result);
+  plan.note = '';
+  saveDraft();
+  await loadState();
+}
+
+els.todayStats.addEventListener('click', async () => {
+  await sendMsg({ type: 'OPEN_OPTIONS', hash: 'log' });
+  window.close();
 });
 
 els.modeControl.addEventListener('click', (e) => {
@@ -630,6 +740,7 @@ els.modeControl.addEventListener('click', (e) => {
   if (!btn || !plan) return;
   plan.mode = btn.dataset.mode;
   renderStudyForm();
+  saveDraft();
 });
 
 els.studyForm.addEventListener('submit', async (e) => {
@@ -708,7 +819,7 @@ window.addEventListener('pagehide', () => clearInterval(timerInterval));
 
 // A shortcut, a schedule or the settings page can change things while the popup is open
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName === 'local' && changes.config) loadState();
+  if (areaName === 'local' && (changes.config || changes.workLog)) loadState();
 });
 
 document.addEventListener('DOMContentLoaded', loadState);

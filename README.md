@@ -27,6 +27,9 @@ Keep the folder where it is. Chrome loads the extension from there.
   - *Locked*: blocked sites open on breaks, but you can't stop early.
   - *Strict*: blocked and paused sites don't open at all until the session ends, not even on breaks. If you also pause every website, the ones you haven't listed still just make you wait.
 - **Never open**: a setting that keeps blocked sites shut outside sessions too: no "open for 5 minutes" button, no snooze. Find it in Settings, under Blocking.
+- **Work log**: every session is saved with the type of work, an optional note and how long you focused. Add past work by hand, edit entries, and download it all as a CSV file.
+- **Daily goal** and how many days in a row you met it.
+- **Nothing gets lost**: your popup choices, a running session and the log survive closing the popup or the browser. Export puts settings, stats and the log in one file.
 - **Schedules** that turn blocking on at set times.
 - **Snooze** everything for 5 minutes.
 
@@ -52,6 +55,10 @@ Keep the folder where it is. Chrome loads the extension from there.
 
 ![Settings page with schedules, blocked page message and theme](docs/schedule.png)
 
+**Work log**
+
+![Work log with a daily goal, time per type of work and a list of sessions](docs/log.png)
+
 **Stats**
 
 ![Settings page with visits stopped in the last 7 days](docs/stats.png)
@@ -72,7 +79,7 @@ Strict mode covers normal browsing in this browser. It can't stop you from remov
 
 ## Privacy
 
-There is no account, no tracking and no server. Settings and stats stay in your browser, and stats are deleted after 30 days. The extension needs access to all websites so it can show the pause screen on any site you choose.
+There is no account, no tracking and no server. Settings, stats and the work log stay in your browser. Site stats are deleted after 30 days, and the work log stays until you delete it. The extension needs access to all websites so it can show the pause screen on any site you choose.
 
 ## Development
 
