@@ -1,5 +1,5 @@
 /**
- * The study dial: a whole session drawn to scale as one ring. Focus is yellow, breaks are green,
+ * The study dial: a whole session drawn to scale as one ring. Focus is solid, breaks are fainter,
  * and time already spent goes dark as the hand moves round.
  */
 

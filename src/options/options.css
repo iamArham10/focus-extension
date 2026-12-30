@@ -46,11 +46,6 @@ body:has(#dashboardView:not(.hidden)) {
   --gap: 5px;
 }
 
-.top .power-switch[aria-checked="true"],
-.how .power-switch {
-  background: var(--switch);
-}
-
 .tabs {
   display: flex;
   flex-wrap: wrap;
@@ -224,8 +219,8 @@ main > .notice {
 }
 
 .pick input:checked + span {
-  background: var(--sun);
-  color: var(--ink);
+  background: var(--accent);
+  color: var(--on-accent);
   font-weight: 700;
 }
 
@@ -443,7 +438,7 @@ legend {
   justify-content: center;
 }
 
-/* The whole card is the button. Its box or dot is hidden, since yellow already says it. */
+/* The whole card is the button. Its box or dot is hidden, since the colour already says it. */
 .cards .check {
   position: relative;
   align-items: center;
@@ -464,8 +459,8 @@ legend {
 }
 
 .cards .check:has(:checked) {
-  background: var(--sun);
-  color: var(--ink);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .cards .check:has(:focus-visible) {
@@ -510,8 +505,8 @@ legend {
   max-width: 100%;
   padding: 8px 16px;
   border-radius: 20px;
-  background: var(--sun);
-  color: var(--ink);
+  background: var(--accent);
+  color: var(--on-accent);
   overflow-wrap: anywhere;
 }
 
@@ -729,11 +724,11 @@ h3 {
   height: 84px;
   margin: 8px 0;
   border-radius: 50%;
-  background: var(--sun);
+  background: var(--accent);
 }
 
 .preview-shape.ring {
-  border: 9px solid var(--sun);
+  border: 9px solid var(--accent);
   background: none;
 }
 
@@ -799,8 +794,8 @@ h3 {
 }
 
 [aria-label="Days"] .check:has(:checked) {
-  background: var(--sun);
-  color: var(--ink);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 [aria-label="Days"] .check:has(:focus-visible) {
@@ -851,7 +846,7 @@ h3 {
 .bar {
   height: 20px;
   border-radius: 6px;
-  background: var(--sun);
+  background: var(--accent);
 }
 
 .toast {

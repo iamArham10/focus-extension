@@ -251,14 +251,14 @@ async function updateBadge(config, nowMs = Date.now()) {
     const name = onBreak ? 'break' : parts > 1 ? `focus ${part} of ${parts}` : 'focus timer';
     const suffix = modes.sessionStrict ? ' (strict)' : modes.sessionLocked ? ' (locked)' : '';
     await chrome.action.setBadgeText({ text: `${mins}m` });
-    await chrome.action.setBadgeBackgroundColor({ color: onBreak ? '#1d7a50' : '#ffc91f' });
+    await chrome.action.setBadgeBackgroundColor({ color: onBreak ? '#5c625e' : '#1f6b4f' });
     await chrome.action.setTitle({ title: `Still: ${name}, ${mins} min left${suffix}` });
     return;
   }
 
   if (modes.blockingActive || modes.pauseActive) {
     await chrome.action.setBadgeText({ text: 'ON' });
-    await chrome.action.setBadgeBackgroundColor({ color: '#ffc91f' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#1f6b4f' });
     await chrome.action.setTitle({ title: 'Still is on' });
     return;
   }

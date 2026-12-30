@@ -43,7 +43,7 @@ p {
   font-size: 16px;
 }
 
-/* The top half: yellow while Still is on, grey while it is off */
+/* The top half: coloured while Still is on, grey while it is off */
 .power,
 .session-card {
   display: flex;
@@ -54,17 +54,26 @@ p {
   text-align: center;
 }
 
-.sunny .header,
-.sunny .power,
-.sunny .session-card {
-  background: var(--sun);
-  color: var(--ink);
+.is-on .header,
+.is-on .power,
+.is-on .session-card {
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
-.sunny .header :focus-visible,
-.sunny .power :focus-visible,
-.sunny .session-card :focus-visible {
-  outline-color: var(--ink);
+.is-on .header :focus-visible,
+.is-on .power :focus-visible,
+.is-on .session-card :focus-visible {
+  outline-color: var(--on-accent);
+}
+
+/* The switch swaps its colours to show up on the accent */
+.is-on .power-switch[aria-checked="true"] {
+  background: var(--on-accent);
+}
+
+.is-on .power-switch[aria-checked="true"]::after {
+  background: var(--accent);
 }
 
 .power h1 {
@@ -105,12 +114,13 @@ p {
 
 .session-card .btn {
   margin-top: 18px;
-  background: var(--ink);
-  color: #fff;
+  background: var(--on-accent);
+  color: var(--accent);
 }
 
 .session-card .btn:hover:not(:disabled) {
-  background: #33383a;
+  background: var(--on-accent);
+  opacity: 0.9;
 }
 
 .finish {
@@ -238,8 +248,8 @@ p {
 }
 
 .option[aria-pressed="true"] {
-  background: var(--sun);
-  color: var(--ink);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .option[aria-pressed="true"] small {
@@ -357,8 +367,8 @@ p {
   position: absolute;
   inset: 0 auto 0 0;
   width: 0;
-  background: var(--sun);
-  opacity: 0.6;
+  background: var(--accent);
+  opacity: 0.35;
 }
 
 .hold-label {

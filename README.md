@@ -16,9 +16,9 @@ Keep the folder where it is. Chrome loads the extension from there.
 
 ## How to use it
 
-Click the Still icon in the toolbar and tap the switch. **Yellow means on, grey means off.** That's all you need day to day.
+Click the Still icon in the toolbar and tap the switch. **Green means on, grey means off.** That's all you need day to day.
 
-<img src="docs/popup.png" width="694" alt="The toolbar popup twice: yellow with the switch on, and grey with the switch off">
+<img src="docs/popup.png" width="694" alt="The toolbar popup twice: green with the switch on, and grey with the switch off">
 
 The first time, Still asks three questions: which sites distract you, what should happen when you open one, and when it should be on.
 

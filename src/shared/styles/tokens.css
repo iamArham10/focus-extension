@@ -1,8 +1,9 @@
 /*
  * Shared look for the popup, settings and blocked page.
  *
- * A sun over still water. Yellow = Still is on, or this is chosen. Ink = the one thing to press.
+ * One colour: --accent means Still is on, or this is chosen. Ink is the one thing to press.
  * Everything else is white or grey, with no lines or boxes where space will do.
+ * The waiting screen has its own copy of these colours, in src/content/pause-overlay.js.
  */
 
 @font-face {
@@ -17,13 +18,15 @@
 
   /* The same in both themes */
   --ink: #17191a;
-  --sun: #ffc91f;
+  --glow: #8ad4b0; /* The accent on near-black */
 
+  --accent: #1f6b4f;
+  --on-accent: #fff;
+  --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 6.2 4.8 9 10 3.2'/%3E%3C/svg%3E");
   --bg: #fff;
   --soft: #f0f0ed; /* Ground for grouped things */
   --ground: #f0f0ed; /* Behind cards */
   --card: #fff;
-  --switch: #17191a;
   --raised: #fff; /* The chosen part of a control on --soft */
   --press: #e4e4e0;
   --off: #7f8580;
@@ -40,11 +43,13 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --accent: #8ad4b0;
+  --on-accent: #17191a;
+  --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2317191a' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 6.2 4.8 9 10 3.2'/%3E%3C/svg%3E");
   --bg: #17191a;
   --soft: #262a2b;
   --ground: #17191a;
   --card: #262a2b;
-  --switch: #4a5052;
   --raised: #4a5052;
   --press: #363b3d;
   --off: #868d89;
@@ -52,8 +57,8 @@
   --text-muted: #adb3af;
   --line: #363b3d;
   --line-strong: #7a817d;
-  --action: #ffc91f;
-  --action-hover: #f2b900;
+  --action: #8ad4b0;
+  --action-hover: #a2dfc1;
   --on-action: #17191a;
   --danger: #ff8f7d;
 }
@@ -62,11 +67,13 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
+    --accent: #8ad4b0;
+    --on-accent: #17191a;
+    --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2317191a' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 6.2 4.8 9 10 3.2'/%3E%3C/svg%3E");
     --bg: #17191a;
     --soft: #262a2b;
     --ground: #17191a;
     --card: #262a2b;
-    --switch: #4a5052;
     --raised: #4a5052;
     --press: #363b3d;
     --off: #868d89;
@@ -74,8 +81,8 @@
     --text-muted: #adb3af;
     --line: #363b3d;
     --line-strong: #7a817d;
-    --action: #ffc91f;
-    --action-hover: #f2b900;
+    --action: #8ad4b0;
+    --action-hover: #a2dfc1;
     --on-action: #17191a;
     --danger: #ff8f7d;
   }
@@ -126,17 +133,17 @@ input[type="radio"] {
 }
 
 input[type="checkbox"]:checked {
-  border-color: var(--sun);
-  background-color: var(--sun);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2317191a' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 6.2 4.8 9 10 3.2'/%3E%3C/svg%3E");
+  border-color: var(--accent);
+  background-color: var(--accent);
+  background-image: var(--tick);
 }
 
 input[type="radio"]:checked {
-  border: 7px solid var(--sun);
-  background: var(--ink);
+  border: 7px solid var(--accent);
+  background: var(--on-accent);
 }
 
-/* The switch: a sun that slides across. The same button in the popup and in Settings. */
+/* The switch: the same button in the popup and in Settings. */
 .power-switch {
   --size: 58px;
   --gap: 7px;
@@ -165,11 +172,11 @@ input[type="radio"]:checked {
 }
 
 .power-switch[aria-checked="true"] {
-  background: var(--ink);
+  background: var(--accent);
 }
 
 .power-switch[aria-checked="true"]::after {
-  background: var(--sun);
+  background: var(--on-accent);
   transform: translateX(calc(var(--size) + 2px));
 }
 
@@ -285,8 +292,8 @@ select:disabled {
 }
 
 .choice .active {
-  background: var(--sun);
-  color: var(--ink);
+  background: var(--accent);
+  color: var(--on-accent);
   font-weight: 700;
   opacity: 1;
 }
@@ -296,7 +303,7 @@ select:disabled {
   color: var(--text);
 }
 
-/* The time left, drawn as a ring on yellow */
+/* The time left, drawn as a ring on the accent colour */
 .dial {
   position: relative;
 }
@@ -313,11 +320,12 @@ select:disabled {
 }
 
 .dial-focus {
-  stroke: var(--ink);
+  stroke: var(--on-accent);
 }
 
 .dial-break {
-  stroke: #fff;
+  stroke: var(--on-accent);
+  opacity: 0.55;
 }
 
 .dial-spent {
@@ -350,8 +358,8 @@ select:disabled {
 .notice {
   padding: 14px 20px;
   border-radius: var(--radius);
-  background: var(--sun);
-  color: var(--ink);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .muted {

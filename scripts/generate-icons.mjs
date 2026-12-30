@@ -65,7 +65,7 @@ function encodePng(width, height, rgba) {
   ]);
 }
 
-/** Sample normalized icon design at (u, v) in [0, 1] x [0, 1]: a black timer with a quarter gone. */
+/** Sample normalized icon design at (u, v) in [0, 1] x [0, 1]: a white timer on green, with a quarter gone. */
 function sampleIcon(u, v) {
   const radius = 0.22;
   const cornerX = Math.max(radius - u, u - (1 - radius), 0);
@@ -75,8 +75,8 @@ function sampleIcon(u, v) {
   const dx = u - 0.5;
   const dy = v - 0.5;
   const isSpentQuarter = dx > 0 && dy < 0;
-  if (Math.hypot(dx, dy) < 0.34 && !isSpentQuarter) return [255, 201, 31, 1];
-  return [23, 25, 26, 1];
+  if (Math.hypot(dx, dy) < 0.34 && !isSpentQuarter) return [255, 255, 255, 1];
+  return [31, 107, 79, 1];
 }
 
 function renderIcon(size) {

@@ -238,7 +238,7 @@
           height: 100%;
           width: 100%;
           transform-origin: left center;
-          background: #ffc91f;
+          background: ${isDark ? '#8ad4b0' : '#1f6b4f'};
           transition: transform 0.9s linear;
         }
       `;
@@ -316,6 +316,8 @@
     const press = isDark ? '#363b3d' : '#e4e4e0';
     const raised = isDark ? '#4a5052' : '#fff';
     const text = isDark ? '#f1f3ef' : '#17191a';
+    const accent = isDark ? '#8ad4b0' : '#1f6b4f';
+    const onAccent = isDark ? '#17191a' : '#fff';
     const muted = isDark ? '#adb3af' : '#5c625e';
     const lineStrong = isDark ? '#7a817d' : '#8b918c';
     const error = isDark ? '#ff8f7d' : '#b32a19';
@@ -413,16 +415,16 @@
       }
       /* Grows as you breathe in, shrinks as you breathe out */
       .breathing .shape {
-        background: #ffc91f;
+        background: ${accent};
         transform: scale(calc(0.62 + 0.38 * var(--level, 0)));
         transition: transform 160ms linear;
       }
       .breathing .timer-text {
-        color: #17191a;
+        color: ${onAccent};
       }
       /* A ring that runs down */
       .counting .shape {
-        background: conic-gradient(#ffc91f calc((1 - var(--level, 0)) * 360deg), ${soft} 0);
+        background: conic-gradient(${accent} calc((1 - var(--level, 0)) * 360deg), ${soft} 0);
         mask: radial-gradient(closest-side, transparent 84%, #000 84.5%);
       }
       .timer-text {
@@ -479,11 +481,11 @@
       button.primary {
         min-height: 54px;
         padding: 0 44px;
-        background: ${isDark ? '#ffc91f' : '#17191a'};
+        background: ${isDark ? accent : '#17191a'};
         color: ${isDark ? '#17191a' : '#fff'};
       }
       button.primary:hover:not(:disabled) {
-        background: ${isDark ? '#f2b900' : '#33383a'};
+        background: ${isDark ? '#a2dfc1' : '#33383a'};
       }
       button.link {
         min-height: 0;

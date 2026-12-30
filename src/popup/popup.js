@@ -445,8 +445,8 @@ function render(resultDraft) {
   applyTheme(config.theme);
 
   if (modes.activeSession) step = null; // One started from somewhere else
-  // Yellow all the way to the top while Still is on
-  document.body.classList.toggle('sunny', config.onboarded && !step && state.power.on);
+  // Coloured all the way to the top while Still is on
+  document.body.classList.toggle('is-on', config.onboarded && !step && state.power.on);
   toggle(els.setupView, !config.onboarded);
   toggle(els.homeView, config.onboarded && !step);
   toggle(els.studyForm, config.onboarded && Boolean(step));
