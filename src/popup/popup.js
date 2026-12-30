@@ -716,6 +716,7 @@ els.todayStats.addEventListener('click', () => openSettings('log'));
 
 els.powerBtn.addEventListener('click', async () => {
   const { on } = state.power;
+  els.toast.classList.add('hidden'); // It may say something that is about to change
   if (on && state.modes.neverOpen) {
     openSettings('strictness');
     return;
