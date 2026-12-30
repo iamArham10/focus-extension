@@ -16,11 +16,12 @@ import {
 import { evaluateUrl, normalizePattern } from '../shared/matcher.js';
 import { getDayKey, getEffectiveModes, parseTimeToMinutes } from '../shared/schedule.js';
 import { clearResultDraft, clearStudyDraft, getStats, getWorkLog } from '../shared/storage.js';
-import { applyTheme, formatClock, formatLength } from '../shared/ui.js';
+import { applyTheme, describePower, formatClock, formatLength } from '../shared/ui.js';
 import { getEntryMinutes, getMinutesByDay, getStreak, toCsv } from '../shared/worklog.js';
 
 let config = null;
-let welcomeDraft = null;
+let welcomeDraft = null; // The answers given in setup so far
+let welcomeStep = 1;
 let modes = null;
 let stats = {};
 let workLog = [];
@@ -46,8 +47,8 @@ const PASS_OPTIONS = [
 ];
 
 const CATEGORY_ACTIONS = [
-  { value: 'off', label: 'Off' },
-  { value: 'pause', label: 'Pause' },
+  { value: 'off', label: 'Open' },
+  { value: 'pause', label: 'Wait' },
   { value: 'block', label: 'Block' }
 ];
 
@@ -58,32 +59,61 @@ const PAUSE_STYLES = [
 ];
 
 const STRICTNESS_LEVELS = [
-  { id: 'gentle', title: 'Easy', desc: 'Turn blocking off or snooze it whenever you want.' },
+  { id: 'gentle', title: 'Easy', desc: 'One click turns Still off.' },
   {
     id: 'friction',
     title: 'Slow me down',
-    desc: 'Hold a button for 5 seconds, or type a phrase on the blocked page. The keyboard shortcut only turns blocking on.'
+    desc: 'Hold the button for 5 seconds to turn Still off, and type a phrase to open a blocked site.'
   },
   {
     id: 'locked',
-    title: 'Lock study sessions',
-    desc: "New study sessions are set to Locked, which you can't stop early. You can still pick another mode before you start."
+    title: "Focus timers can't be stopped",
+    desc: 'New focus timers start out that way. You can still pick another answer before you start one.'
   },
   {
     id: 'strict',
     title: 'Never open',
-    desc: 'Blocked sites stay shut: no 5 minute button, no snooze, and breaks open nothing. The only way back in is to change your settings here. New study sessions are set to Strict.'
+    desc: "Still can't be turned off, and blocked sites never open, not even on breaks. The only way out is to change this setting."
   }
+];
+
+const WELCOME_STEPS = 3; // Plus a last screen that says how to turn Still on and off
+const WELCOME_ACTIONS = [
+  { id: 'block', title: 'Block it', desc: "The site doesn't open." },
+  { id: 'pause', title: 'Make me wait', desc: 'You wait a few seconds, then decide if you still want to open it.' }
+];
+const WELCOME_TIMES = [
+  { id: 'always', title: 'All the time', desc: 'Until you turn it off.' },
+  { id: 'schedule', title: 'At set times', desc: 'It turns on and off by itself, for example during work.' },
+  { id: 'manual', title: 'Only when I turn it on', desc: 'It stays off until you press the button.' }
 ];
 
 const els = {
   welcomeView: document.getElementById('welcomeView'),
   dashboardView: document.getElementById('dashboardView'),
   welcomeCategories: document.getElementById('welcomeCategories'),
-  welcomePauseAll: document.getElementById('welcomePauseAll'),
-  welcomeDuration: document.getElementById('welcomeDuration'),
-  finishWelcomeBtn: document.getElementById('finishWelcomeBtn'),
-  skipWelcomeBtn: document.getElementById('skipWelcomeBtn'),
+  welcomeCount: document.getElementById('welcomeCount'),
+  welcomeProgress: document.getElementById('welcomeProgress'),
+  welcomeForm: document.getElementById('welcomeForm'),
+  welcomeSiteInput: document.getElementById('welcomeSiteInput'),
+  welcomeAddBtn: document.getElementById('welcomeAddBtn'),
+  welcomeSites: document.getElementById('welcomeSites'),
+  welcomeActions: document.getElementById('welcomeActions'),
+  welcomeTimes: document.getElementById('welcomeTimes'),
+  welcomeSchedule: document.getElementById('welcomeSchedule'),
+  welcomeDays: document.getElementById('welcomeDays'),
+  welcomeStart: document.getElementById('welcomeStart'),
+  welcomeEnd: document.getElementById('welcomeEnd'),
+  welcomeDoneTitle: document.getElementById('welcomeDoneTitle'),
+  welcomeDoneDetail: document.getElementById('welcomeDoneDetail'),
+  welcomeError: document.getElementById('welcomeError'),
+  welcomeNextBtn: document.getElementById('welcomeNextBtn'),
+  welcomeBackBtn: document.getElementById('welcomeBackBtn'),
+  welcomeSettingsBtn: document.getElementById('welcomeSettingsBtn'),
+  powerBox: document.getElementById('powerBox'),
+  powerTitle: document.getElementById('powerTitle'),
+  powerDetail: document.getElementById('powerDetail'),
+  powerBtn: document.getElementById('powerBtn'),
   replayWelcomeBtn: document.getElementById('replayWelcomeBtn'),
   lockedBanner: document.getElementById('lockedBanner'),
   categoriesList: document.getElementById('categoriesList'),
@@ -94,7 +124,6 @@ const els = {
   ruleError: document.getElementById('ruleError'),
   ruleFilterBar: document.getElementById('ruleFilterBar'),
   customRulesList: document.getElementById('customRulesList'),
-  optPauseEnabled: document.getElementById('optPauseEnabled'),
   optPauseAll: document.getElementById('optPauseAll'),
   pauseStyleOptions: document.getElementById('pauseStyleOptions'),
   optPauseDuration: document.getElementById('optPauseDuration'),
@@ -236,13 +265,22 @@ async function refreshStateFromBackground() {
   const hash = window.location.hash.replace(/^#/, '');
   if (config.onboarded && hash !== 'welcome' && !els.welcomeView.classList.contains('hidden')) {
     showWelcome(false);
-    setActiveTab(hash || 'sites');
+    openHash(hash);
   }
   renderAll();
 }
 
+/** Opens a tab by its name, or "More options" at one of its parts. */
+function openHash(hash) {
+  const part = hash && document.getElementById(`more-${hash}`);
+  setActiveTab(part ? 'more' : hash);
+  if (!part) return;
+  part.open = true;
+  part.scrollIntoView({ block: 'start' });
+}
+
 function setActiveTab(tabName) {
-  const validTabs = ['sites', 'pause', 'focus', 'log', 'insights'];
+  const validTabs = ['sites', 'schedule', 'log', 'insights', 'more'];
   const nextTab = validTabs.includes(tabName) ? tabName : 'sites';
   if (nextTab !== activeTab) window.scrollTo(0, 0);
   activeTab = nextTab;
@@ -260,11 +298,14 @@ function setActiveTab(tabName) {
 
 function showWelcome(visible) {
   if (visible && modes?.sessionLocked) {
-    showToast('Not available while a locked session is running');
+    showToast("You can't do this until the focus timer ends");
     return;
   }
   if (visible) {
-    welcomeDraft = structuredClone(config);
+    welcomeDraft = createWelcomeDraft();
+    welcomeStep = 1;
+    // Or saving the answers would look like someone else finished setup, and close the last screen
+    window.history.replaceState(null, '', '#welcome');
   }
   // Setup and settings are long, so don't open one at the other's scroll position
   if (els.welcomeView.classList.contains('hidden') === visible) window.scrollTo(0, 0);
@@ -332,23 +373,208 @@ function categoryPicker(prefix, catId, catCfg, locked, onPick) {
   return el('td', { className: 'pick' }, el('div', { className: 'pick-choices' }, ...choices));
 }
 
+/** Setup starts from the answers that match the current settings, or from ours the first time. */
+function createWelcomeDraft() {
+  const own = config.customRules.filter((r) => r.action !== 'allow');
+  const picked = Object.keys(CATEGORY_CATALOG).filter((id) => config.categories[id].enabled);
+  const actions = new Set([...picked.map((id) => config.categories[id].action), ...own.map((r) => r.action)]);
+  const schedule = config.schedules.find((s) => s.enabled) || config.schedules[0];
+  const draft = {
+    categories: new Set(picked),
+    shorts: Object.values(config.subpathRules).some((r) => r.enabled),
+    sites: own.map((r) => r.pattern),
+    action: 'block',
+    isMixed: false,
+    when: 'always',
+    days: new Set(schedule?.days ?? [1, 2, 3, 4, 5]),
+    start: schedule?.start ?? '09:00',
+    end: schedule?.end ?? '17:00'
+  };
+  if (!config.onboarded) return draft;
+
+  draft.isMixed = actions.size > 1;
+  draft.action = draft.isMixed ? 'keep' : ([...actions][0] ?? 'block');
+  if (!config.blocking.enabled) draft.when = schedule?.enabled ? 'schedule' : 'manual';
+  return draft;
+}
+
 function renderWelcome() {
-  const target = welcomeDraft || config;
-  const body = el('tbody');
-  for (const [catId, catDef] of Object.entries(CATEGORY_CATALOG)) {
-    const catCfg = target.categories[catId];
-    body.append(
-      el(
-        'tr',
-        {},
-        el('th', { scope: 'row' }, catDef.label, el('small', {}, `${catDef.domains.slice(0, 4).join(', ')}…`)),
-        categoryPicker('welcome', catId, catCfg, false, (opt) => setCategoryMode(catCfg, opt.value))
-      )
-    );
+  const isDone = welcomeStep > WELCOME_STEPS;
+  for (const section of document.querySelectorAll('.welcome-step')) {
+    section.classList.toggle('hidden', Number(section.dataset.step) !== welcomeStep);
   }
-  els.welcomeCategories.replaceChildren(body);
-  els.welcomePauseAll.checked = Boolean(target.pause.pauseAllWebsites);
-  fillSelect(els.welcomeDuration, durationOptions(target.pause.durationSec), target.pause.durationSec);
+  els.welcomeCount.textContent = isDone ? 'All set' : `Step ${welcomeStep} of ${WELCOME_STEPS}`;
+  els.welcomeProgress.value = Math.min(welcomeStep, WELCOME_STEPS);
+  els.welcomeNextBtn.textContent = isDone ? 'Done' : welcomeStep === WELCOME_STEPS ? 'Finish' : 'Next';
+  els.welcomeBackBtn.classList.toggle('hidden', welcomeStep === 1 || isDone);
+  els.welcomeSettingsBtn.classList.toggle('hidden', !isDone);
+  els.welcomeError.classList.add('hidden');
+  if (isDone) {
+    const power = describePower(config, modes);
+    els.welcomeDoneTitle.textContent = power.title;
+    els.welcomeDoneDetail.textContent = `${power.detail}.`;
+    return;
+  }
+
+  const draft = welcomeDraft;
+  const categoryCards = Object.entries(CATEGORY_CATALOG).map(([id, { label, description }]) =>
+    checkRow({
+      id: `welcome-${id}`,
+      title: label,
+      desc: description,
+      checked: draft.categories.has(id),
+      onChange: (checked) => {
+        if (checked) draft.categories.add(id);
+        else draft.categories.delete(id);
+        els.welcomeError.classList.add('hidden');
+      }
+    })
+  );
+  const shortsCard = checkRow({
+    id: 'welcome-shorts',
+    title: 'Short videos',
+    desc: 'YouTube Shorts and Reels, always blocked. The rest of the site still opens.',
+    checked: draft.shorts,
+    onChange: (checked) => {
+      draft.shorts = checked;
+      els.welcomeError.classList.add('hidden');
+    }
+  });
+  els.welcomeCategories.replaceChildren(...categoryCards, shortsCard);
+  renderWelcomeSites();
+
+  const radios = (name, options, key) =>
+    options.map(({ id, title, desc }) =>
+      checkRow({
+        type: 'radio',
+        id: `welcome-${name}-${id}`,
+        name: `welcome-${name}`,
+        title,
+        desc,
+        checked: draft[key] === id,
+        onChange: () => {
+          draft[key] = id;
+          els.welcomeSchedule.classList.toggle('hidden', draft.when !== 'schedule');
+          els.welcomeError.classList.add('hidden');
+        }
+      })
+    );
+  const keep = { id: 'keep', title: 'Keep what I have now', desc: 'Some are blocked, and some make you wait.' };
+  els.welcomeActions.replaceChildren(
+    ...radios('action', draft.isMixed ? [keep, ...WELCOME_ACTIONS] : WELCOME_ACTIONS, 'action')
+  );
+  els.welcomeTimes.replaceChildren(...radios('when', WELCOME_TIMES, 'when'));
+
+  els.welcomeSchedule.classList.toggle('hidden', draft.when !== 'schedule');
+  els.welcomeDays.replaceChildren(
+    ...DAY_LABELS.map((title, day) =>
+      checkRow({
+        id: `welcome-day-${day}`,
+        title,
+        checked: draft.days.has(day),
+        onChange: (checked) => {
+          if (checked) draft.days.add(day);
+          else draft.days.delete(day);
+          els.welcomeError.classList.add('hidden');
+        }
+      })
+    )
+  );
+  els.welcomeStart.value = draft.start;
+  els.welcomeEnd.value = draft.end;
+}
+
+function renderWelcomeSites() {
+  els.welcomeSites.replaceChildren(
+    ...welcomeDraft.sites.map((site) => {
+      const removeBtn = el('button', { type: 'button', className: 'btn-link' }, 'Remove');
+      removeBtn.setAttribute('aria-label', `Remove ${site}`);
+      removeBtn.addEventListener('click', () => {
+        welcomeDraft.sites = welcomeDraft.sites.filter((s) => s !== site);
+        renderWelcomeSites();
+        els.welcomeSiteInput.focus();
+      });
+      return el('span', { className: 'chip' }, site, removeBtn);
+    })
+  );
+}
+
+function showWelcomeStep(step) {
+  welcomeStep = step;
+  renderWelcome();
+  window.scrollTo(0, 0);
+  document.querySelector(`.welcome-step[data-step="${step}"] h1`).focus();
+}
+
+/** Adds what is typed in the box. Returns false if it isn't a site. */
+function addWelcomeSite() {
+  const typed = els.welcomeSiteInput.value.trim();
+  if (!typed) return true;
+  const pattern = normalizePattern(typed);
+  if (!pattern) {
+    showError(els.welcomeError, 'Enter a website address, like reddit.com.');
+    els.welcomeSiteInput.focus();
+    return false;
+  }
+  if (!welcomeDraft.sites.includes(pattern)) welcomeDraft.sites.push(pattern);
+  els.welcomeSiteInput.value = '';
+  els.welcomeError.classList.add('hidden');
+  renderWelcomeSites();
+  return true;
+}
+
+/** What is missing from the current step, or '' if it can go on. */
+function getWelcomeProblem() {
+  const { categories, shorts, sites, when, days, start, end } = welcomeDraft;
+  if (welcomeStep === 1 && categories.size + sites.length === 0 && !shorts) return 'Pick at least one, or add a site.';
+  if (welcomeStep === WELCOME_STEPS && when === 'schedule') {
+    if (days.size === 0) return 'Pick at least one day.';
+    if (!start || !end) return 'Fill in both times.';
+  }
+  return '';
+}
+
+/** Changes only what setup asks about: other settings may have changed while it was open. */
+function applyWelcomeDraft() {
+  const { categories, shorts, sites, action, when, days, start, end } = welcomeDraft;
+  for (const id of Object.keys(CATEGORY_CATALOG)) {
+    config.categories[id].enabled = categories.has(id);
+    if (action !== 'keep') config.categories[id].action = action;
+  }
+  const rules = Object.values(config.subpathRules);
+  if (rules.some((r) => r.enabled) !== shorts) for (const rule of rules) rule.enabled = shorts;
+
+  const wanted = new Set(sites);
+  const kept = config.customRules.filter((r) => wanted.has(r.pattern) || r.action === 'allow');
+  const known = new Map(kept.map((r) => [r.pattern, r]));
+  for (const pattern of sites) {
+    const rule = known.get(pattern);
+    if (!rule) kept.unshift({ id: `rule-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, pattern, action: action === 'keep' ? 'block' : action });
+    else if (action !== 'keep' || rule.action === 'allow') rule.action = action === 'keep' ? 'block' : action;
+  }
+  config.customRules = kept;
+
+  config.blocking.enabled = config.pause.enabled = when === 'always';
+  if (when === 'manual') for (const schedule of config.schedules) schedule.enabled = false;
+  if (when === 'schedule') {
+    let schedule = config.schedules.find((s) => s.enabled) || config.schedules[0];
+    if (!schedule) {
+      schedule = { id: `sched-${Date.now()}`, name: 'Work hours', applyPauseAll: false };
+      config.schedules.push(schedule);
+    }
+    Object.assign(schedule, { enabled: true, applyBlock: true, days: [...days].sort(), start, end });
+  }
+  config.onboarded = true;
+}
+
+/** The on/off switch, which looks and works like the one in the popup. */
+function renderPower() {
+  const power = describePower(config, modes);
+  els.powerBox.classList.toggle('on', power.on);
+  els.powerTitle.textContent = power.title;
+  els.powerDetail.textContent = power.detail;
+  els.powerBtn.textContent = power.on ? 'Turn off' : 'Turn on';
+  els.powerBtn.disabled = Boolean(modes.sessionLocked);
 }
 
 function renderCategories() {
@@ -421,7 +647,7 @@ function renderSubpaths() {
       const enabled = Boolean(config.subpathRules[key]?.enabled);
       return checkRow({
         id: `subpath-${key}`,
-        title: `Block ${meta.label}`,
+        title: meta.label,
         checked: enabled,
         disabled: locked && enabled,
         onChange: async (checked) => {
@@ -469,8 +695,8 @@ function renderCustomRules() {
       select,
       [
         { value: 'block', label: 'Block' },
-        { value: 'pause', label: 'Pause' },
-        { value: 'allow', label: 'Allow' }
+        { value: 'pause', label: 'Wait' },
+        { value: 'allow', label: 'Open' }
       ],
       rule.action
     );
@@ -505,11 +731,9 @@ function renderCustomRules() {
   els.customRulesList.replaceChildren(body);
 }
 
-function renderPauseTab() {
+function renderWaiting() {
   const { pause } = config;
-  els.optPauseEnabled.checked = Boolean(pause.enabled);
   els.optPauseAll.checked = Boolean(pause.pauseAllWebsites);
-  els.optPauseAll.disabled = !pause.enabled;
 
   els.optEscalating.checked = Boolean(pause.escalatingDelay);
   els.optTopBar.checked = Boolean(pause.showTopProgressBar);
@@ -546,7 +770,7 @@ function renderPauseTab() {
 /** Problems and special cases worth pointing out. Returns '' for an ordinary schedule. */
 function getScheduleNote(sched) {
   if (!sched.days || sched.days.length === 0) return 'Pick at least one day.';
-  if (!sched.applyBlock && !sched.applyPauseAll) return 'Pick what this schedule should do.';
+  if (!sched.applyBlock && !sched.applyPauseAll) return 'Pick what should happen at these times.';
   const s = parseTimeToMinutes(sched.start);
   const e = parseTimeToMinutes(sched.end);
   if (s !== null && e !== null) {
@@ -645,16 +869,19 @@ function renderSchedule(sched, locked) {
         'to',
         timeInput('end', 'End time', '17:00')
       ),
-      checkRow({
-        id: `${id}-block`,
-        title: 'Block sites',
-        checked: Boolean(sched.applyBlock),
-        disabled: locked,
-        onChange: save((checked) => (sched.applyBlock = checked))
-      }),
+      // Only for schedules from older versions, which could leave this out
+      sched.applyBlock
+        ? ''
+        : checkRow({
+            id: `${id}-block`,
+            title: 'Turn Still on',
+            checked: false,
+            disabled: locked,
+            onChange: save((checked) => (sched.applyBlock = checked))
+          }),
       checkRow({
         id: `${id}-pause`,
-        title: 'Pause every website',
+        title: 'Also wait before every other website',
         checked: Boolean(sched.applyPauseAll),
         disabled: locked,
         onChange: save((checked) => (sched.applyPauseAll = checked))
@@ -667,7 +894,7 @@ function renderSchedule(sched, locked) {
   return card;
 }
 
-function renderFocusTab() {
+function renderBlockingOptions() {
   const locked = Boolean(modes?.sessionLocked);
 
   els.strictnessOptions.replaceChildren(
@@ -682,7 +909,7 @@ function renderFocusTab() {
         disabled: locked,
         onChange: async () => {
           config.blocking.strictness = lvl.id;
-          if (lvl.id === 'strict') config.blocking.enabled = true; // It means nothing with blocking off
+          if (lvl.id === 'strict') config.blocking.enabled = config.pause.enabled = true; // It means nothing while off
           await persistConfig();
         }
       })
@@ -696,7 +923,10 @@ function renderFocusTab() {
     els.optCustomRedirect.value = config.blocking.customRedirectUrl || '';
   }
   els.optTheme.value = config.theme;
+}
 
+function renderSchedules() {
+  const locked = Boolean(modes?.sessionLocked);
   els.schedulesList.replaceChildren(...(config.schedules || []).map((sched) => renderSchedule(sched, locked)));
 }
 
@@ -1040,8 +1270,10 @@ function renderAll() {
     renderCategories();
     renderSubpaths();
     renderCustomRules();
-    renderPauseTab();
-    renderFocusTab();
+    renderPower();
+    renderWaiting();
+    renderBlockingOptions();
+    renderSchedules();
     renderLogTab();
     renderInsightsTab();
   });
@@ -1075,57 +1307,65 @@ window.addEventListener('hashchange', () => {
     showWelcome(true);
   } else {
     showWelcome(false);
-    setActiveTab(hash || 'sites');
+    openHash(hash);
     renderAll();
   }
 });
 
-els.welcomePauseAll.addEventListener('change', () => {
-  if (!welcomeDraft) return;
-  welcomeDraft.pause.pauseAllWebsites = els.welcomePauseAll.checked;
-  if (welcomeDraft.pause.pauseAllWebsites) welcomeDraft.pause.enabled = true;
-});
+els.welcomeAddBtn.addEventListener('click', addWelcomeSite);
+els.welcomeSiteInput.addEventListener('input', () => els.welcomeError.classList.add('hidden'));
+els.welcomeStart.addEventListener('change', () => (welcomeDraft.start = els.welcomeStart.value));
+els.welcomeEnd.addEventListener('change', () => (welcomeDraft.end = els.welcomeEnd.value));
+els.welcomeBackBtn.addEventListener('click', () => showWelcomeStep(welcomeStep - 1));
 
-els.welcomeDuration.addEventListener('change', () => {
-  if (welcomeDraft) welcomeDraft.pause.durationSec = Number(els.welcomeDuration.value);
-});
-
-els.finishWelcomeBtn.addEventListener('click', async () => {
-  if (welcomeDraft) {
-    // Copy only what this page asks about: other settings may have changed while it was open
-    for (const [catId, { enabled, action }] of Object.entries(welcomeDraft.categories)) {
-      Object.assign(config.categories[catId], { enabled, action });
-    }
-    const { enabled, durationSec, pauseAllWebsites } = welcomeDraft.pause;
-    Object.assign(config.pause, { enabled, durationSec, pauseAllWebsites });
-    welcomeDraft = null;
+els.welcomeForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (welcomeStep > WELCOME_STEPS) {
+    await sendMsg({ type: 'CLOSE_CURRENT_TAB' });
+    return;
   }
-  config.onboarded = true;
-  await persistConfig();
-  showWelcome(false);
-  setActiveTab('sites');
+  if (welcomeStep === 1) {
+    // Enter in the box adds the site. The button also goes on, so a typed site is never lost.
+    const isAdding = document.activeElement === els.welcomeSiteInput && els.welcomeSiteInput.value.trim();
+    if (!addWelcomeSite() || isAdding) return;
+  }
+  const problem = getWelcomeProblem();
+  if (problem) {
+    showError(els.welcomeError, problem);
+    return;
+  }
+  if (welcomeStep === WELCOME_STEPS) {
+    applyWelcomeDraft();
+    if (!(await persistConfig())) return;
+  }
+  showWelcomeStep(welcomeStep + 1);
+});
+
+els.welcomeSettingsBtn.addEventListener('click', () => {
   window.location.hash = 'sites';
 });
 
-els.skipWelcomeBtn.addEventListener('click', async () => {
-  // Discard draft edits when clicking "Skip to all settings", only mark onboarded if first install
-  welcomeDraft = null;
-  if (!config.onboarded) {
-    config.onboarded = true;
-    await persistConfig();
+els.powerBtn.addEventListener('click', async () => {
+  const { on } = describePower(config, modes);
+  if (on && modes.neverOpen) {
+    openHash('strictness');
+    showToast('Pick another option here first');
+    return;
   }
-  showWelcome(false);
-  setActiveTab('sites');
-  window.location.hash = 'sites';
-  renderAll();
+  if (on && config.blocking.strictness === 'friction') {
+    showToast('Click the Still icon in the toolbar to turn it off');
+    return;
+  }
+  const res = await sendMsg({ type: 'SET_POWER', on: !on });
+  if (!res?.ok) showToast(res?.error || 'Something went wrong. Please try again.');
+  await refreshStateFromBackground();
 });
 
 els.replayWelcomeBtn.addEventListener('click', () => {
   if (modes?.sessionLocked) {
-    showToast('Not available while a locked session is running');
+    showToast("You can't do this until the focus timer ends");
     return;
   }
-  window.location.hash = 'welcome';
   showWelcome(true);
 });
 
@@ -1264,14 +1504,8 @@ els.ruleFilterBar.addEventListener('click', (e) => {
   renderCustomRules();
 });
 
-els.optPauseEnabled.addEventListener('change', async () => {
-  config.pause.enabled = els.optPauseEnabled.checked;
-  await persistConfig();
-});
-
 els.optPauseAll.addEventListener('change', async () => {
   config.pause.pauseAllWebsites = els.optPauseAll.checked;
-  if (config.pause.pauseAllWebsites) config.pause.enabled = true;
   await persistConfig();
 });
 
@@ -1370,7 +1604,7 @@ els.addScheduleBtn.addEventListener('click', async () => {
   config.schedules = config.schedules || [];
   config.schedules.push({
     id: `sched-${Date.now()}`,
-    name: 'Schedule',
+    name: 'New time',
     enabled: true,
     days: [1, 2, 3, 4, 5],
     start: '09:00',
@@ -1378,7 +1612,7 @@ els.addScheduleBtn.addEventListener('click', async () => {
     applyBlock: true,
     applyPauseAll: false
   });
-  await persistConfig('Schedule added');
+  await persistConfig('Added');
 });
 
 function downloadFile(text, type, name) {
@@ -1398,7 +1632,7 @@ els.exportBtn.addEventListener('click', () => {
 
 els.importBtn.addEventListener('click', () => {
   if (modes?.sessionLocked) {
-    showToast('Not available while a locked session is running');
+    showToast("You can't do this until the focus timer ends");
     return;
   }
   els.importInput.click();
@@ -1454,7 +1688,7 @@ els.clearLogBtn.addEventListener('click', async () => {
 
 els.resetDefaultsBtn.addEventListener('click', async () => {
   if (modes?.sessionLocked) {
-    showToast('Not available while a locked session is running');
+    showToast("You can't do this until the focus timer ends");
     return;
   }
   if (!requireTwoStepConfirm(els.resetDefaultsBtn, 'reset-defaults', 'Reset all settings', 'Click again to reset')) {
@@ -1494,6 +1728,13 @@ function updateRunningWork() {
 setInterval(updateRunningWork, 60_000);
 document.addEventListener('visibilitychange', updateRunningWork);
 
+/** A schedule, a break or a timer's end changes whether Still is on without changing the settings. */
+setInterval(() => {
+  if (!config || document.hidden) return;
+  modes = getEffectiveModes(config);
+  renderPower();
+}, 5000);
+
 /** Shortcuts can be changed or removed in Chrome, so show the real ones. */
 async function renderShortcuts() {
   const commands = await chrome.commands.getAll();
@@ -1521,7 +1762,7 @@ async function init() {
     showWelcome(true);
   } else {
     showWelcome(false);
-    setActiveTab(hash || 'sites');
+    openHash(hash);
     renderAll();
   }
   document.body.classList.remove('loading');

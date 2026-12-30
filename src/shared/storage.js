@@ -54,15 +54,15 @@ function buildPauseHint(config) {
   const schedulePauses = schedules.some((s) => s.applyPauseAll);
   const neverOpen = config.blocking.strictness === 'strict';
 
+  const isOn = Boolean(config.blocking.enabled || config.session.active || schedules.some((s) => s.applyBlock));
+
   return {
     theme: config.theme,
-    blockingEnabled: Boolean(
-      config.blocking.enabled || config.session.active || schedules.some((s) => s.applyBlock)
-    ),
+    blockingEnabled: isOn,
     // Nothing marked block or pause may show, not even for a moment
     strict: Boolean(neverOpen || (config.session.active && config.session.strict)),
-    pauseEnabled: Boolean(config.pause.enabled || schedulePauses),
-    pauseAll: Boolean((config.pause.enabled && config.pause.pauseAllWebsites) || schedulePauses),
+    pauseEnabled: isOn || schedulePauses,
+    pauseAll: Boolean((isOn && config.pause.pauseAllWebsites) || schedulePauses),
     snoozeUntil: neverOpen ? null : config.snoozeUntil || null,
     pausePatterns: listPatterns(config, 'pause'),
     blockPatterns: listPatterns(config, 'block')
@@ -88,8 +88,14 @@ export async function initializeConfigIfMissing() {
   return runSerialized('config', async () => {
     const result = await chrome.storage.local.get(CONFIG_KEY);
     const config = mergeConfig(result[CONFIG_KEY]);
+    const isFreshInstall = !result[CONFIG_KEY];
+    if (isFreshInstall) {
+      // Nothing should be blocked before someone has said what to block
+      config.blocking.enabled = false;
+      config.pause.enabled = false;
+    }
     await writeConfig(config);
-    return { config, isFreshInstall: !result[CONFIG_KEY] };
+    return { config, isFreshInstall };
   });
 }
 

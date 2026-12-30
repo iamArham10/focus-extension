@@ -1,9 +1,12 @@
 /**
  * Still — Toolbar Popup Controller
+ *
+ * Shows one of three things: the prompt to set up, the home view with the on/off switch, or the
+ * questions that set up a focus timer.
  */
 
-import { MAX_SESSION_MINUTES, sanitizeStudyPlan } from '../shared/defaults.js';
-import { drawDial, drawSessionDial } from '../shared/dial.js';
+import { CATEGORY_CATALOG, sanitizeStudyPlan } from '../shared/defaults.js';
+import { drawSessionDial } from '../shared/dial.js';
 import { computeSessionEnd, getDayKey } from '../shared/schedule.js';
 import {
   clearResultDraft,
@@ -13,74 +16,83 @@ import {
   saveResultDraft,
   saveStudyDraft
 } from '../shared/storage.js';
-import { applyTheme, formatClock, formatCountdown, formatLength, getPhaseName } from '../shared/ui.js';
+import {
+  applyTheme,
+  describePower,
+  formatClock,
+  formatCountdown,
+  formatLength,
+  getPhaseName
+} from '../shared/ui.js';
 import { getEntryToAskAbout, getMinutesByDay, getStreak } from '../shared/worklog.js';
 
-const PRESET_MINUTES = [30, 60, 120];
 const BREAK_MINUTES = [5, 10, 15, 20, 30];
 const MIN_OFFERED_PART = 10;
 const EDIT_TYPES = ' edit'; // Starts with a space, so it can't be a real type
-
-/** What the chosen mode means for this plan. */
-function describeMode({ mode, parts }) {
-  const ending = mode === 'normal' ? 'You can stop any time.' : "You can't stop early.";
-  if (mode === 'strict') {
-    return `Blocked and paused sites won't open at all${parts > 1 ? ', not even on breaks' : ''}. ${ending}`;
-  }
-  if (state.modes.neverOpen) return `Blocked sites never open, as chosen in Settings. ${ending}`;
-  return `${parts > 1 ? 'Blocked sites open on breaks.' : 'Blocked sites stay blocked.'} ${ending}`;
-}
+const STEPS = ['stepLength', 'stepBreaks', 'stepMode'];
 
 let state = null;
-let plan = null; // The study session being set up
+let step = null; // The focus timer question being shown, or null for the home view
+let plan = null; // The focus timer being set up
 let chosenMode = 'normal'; // Before the setting made it stricter
 let workLog = [];
 let askAbout = null; // The finished session to add a result to
-let customLength = false;
 let timerInterval = null;
 let toastTimer = null;
 
 const els = {
   openOptionsBtn: document.getElementById('openOptionsBtn'),
-  resumeSnoozeBtn: document.getElementById('resumeSnoozeBtn'),
-  siteDomain: document.getElementById('siteDomain'),
-  siteHint: document.getElementById('siteHint'),
-  siteControl: document.getElementById('siteControl'),
-  blockingToggle: document.getElementById('blockingToggle'),
-  blockSubtitle: document.getElementById('blockSubtitle'),
-  studyForm: document.getElementById('studyForm'),
-  lengthControl: document.getElementById('lengthControl'),
-  customMinutesField: document.getElementById('customMinutesField'),
-  customMinutesInput: document.getElementById('customMinutesInput'),
-  splitField: document.getElementById('splitField'),
-  partsSelect: document.getElementById('partsSelect'),
-  breakField: document.getElementById('breakField'),
-  splitWord: document.getElementById('splitWord'),
-  breakSelect: document.getElementById('breakSelect'),
-  typeSelect: document.getElementById('typeSelect'),
-  noteInput: document.getElementById('noteInput'),
-  startSessionBtn: document.getElementById('startSessionBtn'),
-  finishForm: document.getElementById('finishForm'),
-  finishStatus: document.getElementById('finishStatus'),
-  finishTitle: document.getElementById('finishTitle'),
-  resultInput: document.getElementById('resultInput'),
-  skipResultBtn: document.getElementById('skipResultBtn'),
-  modeControl: document.getElementById('modeControl'),
-  modeHint: document.getElementById('modeHint'),
+  setupView: document.getElementById('setupView'),
+  startSetupBtn: document.getElementById('startSetupBtn'),
+  homeView: document.getElementById('homeView'),
+  powerCard: document.getElementById('powerCard'),
+  powerTitle: document.getElementById('powerTitle'),
+  powerDetail: document.getElementById('powerDetail'),
+  powerBtn: document.getElementById('powerBtn'),
+  snoozeBtn: document.getElementById('snoozeBtn'),
+  sessionCard: document.getElementById('sessionCard'),
   dial: document.getElementById('dial'),
   dialSvg: document.getElementById('dialSvg'),
-  dialNote: document.getElementById('dialNote'),
-  sessionCard: document.getElementById('sessionCard'),
   sessionPhase: document.getElementById('sessionPhase'),
   sessionTimer: document.getElementById('sessionTimer'),
   sessionWork: document.getElementById('sessionWork'),
   sessionNext: document.getElementById('sessionNext'),
   endSessionBtn: document.getElementById('endSessionBtn'),
-  pauseToggle: document.getElementById('pauseToggle'),
-  pauseSubtitle: document.getElementById('pauseSubtitle'),
-  pauseScopeSelect: document.getElementById('pauseScopeSelect'),
+  finishForm: document.getElementById('finishForm'),
+  finishTitle: document.getElementById('finishTitle'),
+  resultInput: document.getElementById('resultInput'),
+  skipResultBtn: document.getElementById('skipResultBtn'),
+  siteRow: document.getElementById('siteRow'),
+  repeatBtn: document.getElementById('repeatBtn'),
+  siteDomain: document.getElementById('siteDomain'),
+  siteHint: document.getElementById('siteHint'),
+  siteControl: document.getElementById('siteControl'),
+  sitesSummary: document.getElementById('sitesSummary'),
+  changeSitesBtn: document.getElementById('changeSitesBtn'),
+  timerRow: document.getElementById('timerRow'),
+  openTimerBtn: document.getElementById('openTimerBtn'),
   todayStats: document.getElementById('todayStats'),
-  snoozeBtn: document.getElementById('snoozeBtn'),
+  studyForm: document.getElementById('studyForm'),
+  stepBackBtn: document.getElementById('stepBackBtn'),
+  stepCount: document.getElementById('stepCount'),
+  stepLength: document.getElementById('stepLength'),
+  lengthControl: document.getElementById('lengthControl'),
+  repeatHint: document.getElementById('repeatHint'),
+  otherLengthBtn: document.getElementById('otherLengthBtn'),
+  customMinutesField: document.getElementById('customMinutesField'),
+  customMinutesInput: document.getElementById('customMinutesInput'),
+  customMinutesBtn: document.getElementById('customMinutesBtn'),
+  stepBreaks: document.getElementById('stepBreaks'),
+  breakOptions: document.getElementById('breakOptions'),
+  customBreaks: document.getElementById('customBreaks'),
+  partsSelect: document.getElementById('partsSelect'),
+  breakSelect: document.getElementById('breakSelect'),
+  customBreaksBtn: document.getElementById('customBreaksBtn'),
+  stepMode: document.getElementById('stepMode'),
+  modeControl: document.getElementById('modeControl'),
+  typeSelect: document.getElementById('typeSelect'),
+  noteInput: document.getElementById('noteInput'),
+  planSummary: document.getElementById('planSummary'),
   frictionOverlay: document.getElementById('frictionOverlay'),
   frictionDesc: document.getElementById('frictionDesc'),
   frictionHoldBtn: document.getElementById('frictionHoldBtn'),
@@ -102,6 +114,10 @@ function showToast(msg) {
   toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 2400);
 }
 
+function toggle(node, visible) {
+  node.classList.toggle('hidden', !visible);
+}
+
 /** Starts from what was chosen last, made at least as strict as the setting asks for. */
 function createPlan(config, draft) {
   const next = sanitizeStudyPlan(draft || config.study);
@@ -117,11 +133,6 @@ function saveDraft() {
   saveStudyDraft({ ...plan, mode: chosenMode });
 }
 
-function setPressed(button, pressed) {
-  button.classList.toggle('active', pressed);
-  button.setAttribute('aria-pressed', String(pressed));
-}
-
 function fillSelect(select, options, value) {
   // Rebuilding a list closes it, so leave it alone if nothing changed
   const key = JSON.stringify(options);
@@ -133,33 +144,115 @@ function fillSelect(select, options, value) {
   select.replaceChildren(...options.map((o) => new Option(o.label, String(o.value), false, o.value === value)));
 }
 
-function renderStudyForm() {
-  for (const btn of els.lengthControl.querySelectorAll('button')) {
-    const isOther = btn.dataset.minutes === 'other';
-    setPressed(btn, isOther ? customLength : !customLength && Number(btn.dataset.minutes) === plan.minutes);
+/** A full-width answer to a question, with an optional line that explains it. */
+function createOption(title, hint, onClick, pressed = null) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'option';
+  button.append(title);
+  if (hint) {
+    const small = document.createElement('small');
+    small.textContent = hint;
+    button.append(small);
   }
-  els.customMinutesField.classList.toggle('hidden', !customLength);
-  // A hidden box with a bad value would silently stop the form from submitting
-  els.customMinutesInput.disabled = !customLength;
+  if (pressed !== null) button.setAttribute('aria-pressed', String(pressed));
+  button.addEventListener('click', onClick);
+  return button;
+}
 
-  const maxParts = Math.max(1, Math.min(12, Math.floor(plan.minutes / MIN_OFFERED_PART)));
-  plan.parts = Math.min(plan.parts, maxParts);
-  const partOptions = [{ value: 1, label: 'No breaks' }];
-  for (let n = 2; n <= maxParts; n++) {
-    const each = plan.minutes / n;
-    partOptions.push({
-      value: n,
-      // The box for other lengths takes up the room for "min", and says it already
-      label: `${n} × ${Number.isInteger(each) ? '' : '~'}${Math.round(each)}${customLength ? '' : ' min'}`
-    });
-  }
-  fillSelect(els.partsSelect, partOptions, plan.parts);
-  els.splitField.classList.toggle('hidden', maxParts === 1);
+function describePlan({ minutes, parts, breakMinutes }) {
+  const length = formatLength(minutes);
+  if (parts === 1) return `${length}, no breaks`;
+  return `${length} in ${parts} parts, with ${breakMinutes} min breaks`;
+}
 
+const getMaxParts = (minutes) => Math.max(1, Math.min(12, Math.floor(minutes / MIN_OFFERED_PART)));
+
+/** Too short to split means there is nothing to ask about breaks. */
+const getSteps = () => STEPS.filter((id) => id !== 'stepBreaks' || getMaxParts(plan.minutes) > 1);
+
+function showStep(next) {
+  step = next;
+  toggle(els.customMinutesField, false);
+  toggle(els.otherLengthBtn, true);
+  toggle(els.customBreaks, false);
+  render();
+  if (step) document.querySelector(`#${step} h1`).focus();
+  else focusFirst(els.openTimerBtn);
+}
+
+function setLength(minutes) {
+  plan.minutes = minutes;
+  plan.parts = Math.min(plan.parts, getMaxParts(minutes));
+  if (getMaxParts(minutes) === 1) plan.parts = 1;
+  saveDraft();
+  showStep(getSteps()[1]);
+}
+
+function setBreaks(parts, breakMinutes) {
+  plan.parts = parts;
+  plan.breakMinutes = breakMinutes;
+  saveDraft();
+  showStep('stepMode');
+}
+
+function renderBreakOptions() {
+  const { minutes } = plan;
+  const each = (parts) => {
+    const length = minutes / parts;
+    return `${Number.isInteger(length) ? '' : 'about '}${Math.round(length)} min`;
+  };
+  // Short parts suit most people. Longer ones only make sense if there is room for them.
+  const short = Math.max(2, Math.round(minutes / 30));
+  const long = Math.round(minutes / 60);
+  const options = [
+    createOption('No breaks', '', () => setBreaks(1, plan.breakMinutes)),
+    createOption(`5 min break every ${each(short)}`, '', () => setBreaks(short, 5))
+  ];
+  if (long >= 2) options.push(createOption(`10 min break every ${each(long)}`, '', () => setBreaks(long, 10)));
+  const own = createOption('Choose my own', '', () => {
+    own.classList.add('hidden');
+    toggle(els.customBreaks, true);
+    els.partsSelect.focus();
+  });
+  options.push(own);
+  els.breakOptions.replaceChildren(...options);
+
+  const partOptions = [];
+  for (let n = 2; n <= getMaxParts(minutes); n++) partOptions.push({ value: n, label: `${n} × ${each(n)}` });
+  fillSelect(els.partsSelect, partOptions, Math.max(2, plan.parts));
   const breaks = [...new Set([...BREAK_MINUTES, plan.breakMinutes])].sort((a, b) => a - b);
   fillSelect(els.breakSelect, breaks.map((min) => ({ value: min, label: `${min} min breaks` })), plan.breakMinutes);
-  els.breakField.classList.toggle('hidden', plan.parts === 1);
-  els.splitWord.classList.toggle('hidden', customLength);
+}
+
+function renderModeStep() {
+  const hasBreaks = plan.parts > 1;
+  const onBreaks = hasBreaks && !state.modes.neverOpen ? 'Blocked sites open on breaks.' : '';
+  const modes = [
+    { id: 'normal', title: 'Yes, any time', hint: onBreaks },
+    { id: 'locked', title: 'No', hint: onBreaks },
+    {
+      id: 'strict',
+      title: 'No, and open nothing',
+      hint: `Sites that only make you wait are blocked too${hasBreaks ? ', even on breaks' : ''}.`
+    }
+  ];
+  els.modeControl.replaceChildren(
+    ...modes.map(({ id, title, hint }) =>
+      createOption(
+        title,
+        hint,
+        () => {
+          plan.mode = id;
+          chosenMode = id;
+          saveDraft();
+          renderModeStep();
+          els.modeControl.querySelector('[aria-pressed="true"]').focus();
+        },
+        plan.mode === id
+      )
+    )
+  );
 
   const { types } = state.config.work;
   if (!types.includes(plan.type)) [plan.type] = types;
@@ -170,23 +263,31 @@ function renderStudyForm() {
   );
   els.typeSelect.title = plan.type;
   if (document.activeElement !== els.noteInput) els.noteInput.value = plan.note;
-
-  for (const btn of els.modeControl.querySelectorAll('button')) {
-    setPressed(btn, btn.dataset.mode === plan.mode);
-  }
-  els.modeHint.textContent = describeMode(plan);
-  renderPlanDial();
+  renderPlanSummary();
 }
 
-/** Before a session: the plan to scale, and when it would end. */
-function renderPlanDial() {
-  if (!plan) return;
+function renderPlanSummary() {
   const end = computeSessionEnd(Date.now(), plan.minutes, plan.parts, plan.breakMinutes);
-  els.dial.classList.remove('running');
-  els.sessionPhase.textContent = ''; // The small dial only has room for two lines
-  els.sessionTimer.textContent = formatLength(plan.minutes);
-  els.dialNote.textContent = `to ${formatClock(end)}`;
-  drawDial(els.dialSvg, plan);
+  els.planSummary.textContent = `${describePlan(plan)}. Ends at ${formatClock(end)}.`;
+}
+
+function renderTimerSetup() {
+  const steps = getSteps();
+  for (const id of STEPS) toggle(els[id], id === step);
+  els.stepCount.textContent =
+    step === 'stepLength' ? 'Focus timer' : `Step ${steps.indexOf(step) + 1} of ${steps.length}`;
+  // A hidden box with a bad value would silently stop the form from submitting
+  els.customMinutesInput.disabled = step !== 'stepLength';
+
+  if (step === 'stepLength') {
+    toggle(els.repeatBtn, workLog.length > 0);
+    els.repeatHint.textContent = describePlan(state.config.study);
+  } else if (step === 'stepBreaks') {
+    // Leave it alone while someone is choosing their own
+    if (els.customBreaks.classList.contains('hidden')) renderBreakOptions();
+  } else {
+    renderModeStep();
+  }
 }
 
 function renderSession() {
@@ -194,10 +295,8 @@ function renderSession() {
   const { session } = config;
   const { onBreak, part, parts, phaseEndsAt } = modes.phase;
 
-  els.dial.classList.add('running');
   els.sessionPhase.textContent = getPhaseName(modes.phase);
   els.sessionTimer.textContent = formatCountdown(phaseEndsAt - Date.now());
-  els.dialNote.textContent = modes.sessionStrict ? 'Strict' : modes.sessionLocked ? 'Locked' : '';
   drawSessionDial(els.dialSvg, session);
 
   els.sessionWork.textContent = [session.type, session.note].filter(Boolean).join(': ');
@@ -205,8 +304,9 @@ function renderSession() {
   let next = '';
   if (onBreak) next = modes.breakOpensSites ? 'Blocked sites are open. ' : 'Blocked sites stay blocked. ';
   else if (part < parts) next = `Then a ${session.breakMinutes} min break. `;
-  els.sessionNext.textContent = `${next}Ends at ${formatClock(session.endsAt)}.`;
-  els.endSessionBtn.classList.toggle('hidden', modes.sessionLocked);
+  const locked = modes.sessionLocked ? " It can't be stopped early." : '';
+  els.sessionNext.textContent = `${next}Ends at ${formatClock(session.endsAt)}.${locked}`;
+  toggle(els.endSessionBtn, !modes.sessionLocked);
 }
 
 /** Resolves to the reply, or to null if there was none. Check `ok` before saying it worked. */
@@ -231,12 +331,10 @@ function focusFirst(...candidates) {
 async function loadState() {
   const [res, log, drafts] = await Promise.all([sendMsg({ type: 'GET_STATE' }), getWorkLog(), getDrafts()]);
   if (!res?.ok) return;
-  state = res;
+  state = { ...res, power: describePower(res.config, res.modes) };
   workLog = log;
   if (!plan) {
     plan = createPlan(state.config, drafts.study);
-    customLength = !PRESET_MINUTES.includes(plan.minutes);
-    els.customMinutesInput.value = plan.minutes;
   } else if (!state.config.work.types.includes(plan.type)) {
     plan.type = drafts.study?.type || state.config.study.type; // It was renamed in Settings
   }
@@ -245,55 +343,42 @@ async function loadState() {
 }
 
 function renderLiveStatus() {
-  if (!state) return;
-  const { config, modes } = state;
-  const now = Date.now();
-
-  const snoozeLeft = config.snoozeUntil ? config.snoozeUntil - now : 0;
-
-  if (modes.snoozed && snoozeLeft > 0) {
-    els.blockSubtitle.textContent = `Snoozed, ${formatCountdown(snoozeLeft)} left`;
+  if (!state || !state.config.onboarded) return;
+  if (step) {
+    if (step === 'stepMode') renderPlanSummary();
+    return;
   }
+  if (isTimerShown()) renderSession();
   renderToday();
-  if (modes.activeSession) renderSession();
-  else renderPlanDial();
 }
 
 /** Time focused today, against the goal if there is one. */
 function renderToday() {
-  const { config, todayStats } = state;
-  const { goalMinutes } = config.work;
+  const { goalMinutes } = state.config.work;
   const byDay = getMinutesByDay(workLog);
   const minutes = byDay[getDayKey()] || 0;
   const streak = getStreak(byDay, goalMinutes);
 
-  let text;
+  let text = '';
   if (goalMinutes > 0 && minutes >= goalMinutes) {
-    text = streak > 1 ? `Goal met, ${streak} days in a row` : `Goal met, ${formatLength(minutes)} today`;
+    text = streak > 1 ? `Goal met, ${streak} days in a row` : `Goal met, ${formatLength(minutes)} focused today`;
   } else if (goalMinutes > 0) {
-    text = `${formatLength(minutes)} of ${formatLength(goalMinutes)} today`;
+    text = `${formatLength(minutes)} of ${formatLength(goalMinutes)} focused today`;
   } else if (minutes > 0) {
-    text = `${formatLength(minutes)} today`;
-  } else {
-    const stopped = todayStats.resisted + todayStats.blocked;
-    text = `${stopped} visit${stopped === 1 ? '' : 's'} stopped today`;
+    text = `${formatLength(minutes)} focused today`;
   }
-  const showsVisits = goalMinutes === 0 && minutes === 0;
-  els.todayStats.dataset.opens = showsVisits ? 'insights' : 'log';
-  els.todayStats.title = showsVisits ? 'Open stats' : 'Open work log';
   els.todayStats.textContent = text;
+  toggle(els.todayStats, Boolean(text));
 }
 
-/** After a session, the dial gives way to its result. The form below works as always. */
+/** After a session, asks once what came of it. */
 function renderFinished(resultDraft) {
   const askedBefore = askAbout?.id;
   askAbout = state.modes.activeSession ? null : getEntryToAskAbout(workLog);
-  els.finishForm.classList.toggle('hidden', !askAbout);
-  els.dial.classList.toggle('hidden', Boolean(askAbout));
-  els.startSessionBtn.textContent = askAbout ? 'Start again' : 'Start';
+  toggle(els.finishForm, Boolean(askAbout));
   if (!askAbout) return;
-  els.finishStatus.textContent = askAbout.status === 'done' ? 'Finished' : 'Stopped early';
-  els.finishTitle.textContent = `${formatLength(askAbout.minutes)} of ${askAbout.type}`;
+  const how = askAbout.status === 'done' ? 'Finished' : 'Stopped after';
+  els.finishTitle.textContent = `${how} ${formatLength(askAbout.minutes)} of ${askAbout.type}`;
   els.finishTitle.title = els.finishTitle.textContent;
   if (askAbout.id !== askedBefore) {
     els.resultInput.value = resultDraft?.id === askAbout.id ? resultDraft.text : '';
@@ -312,84 +397,84 @@ async function saveResult(entry, result) {
   return true;
 }
 
+/** The dial takes the place of the switch, unless Still was turned off for a few minutes. */
+function isTimerShown() {
+  return state.modes.activeSession && !state.modes.snoozed;
+}
+
+function renderPower() {
+  const { power, modes } = state;
+  toggle(els.powerCard, !isTimerShown());
+  toggle(els.sessionCard, isTimerShown());
+  if (isTimerShown()) return;
+
+  const stuckOn = power.on && modes.neverOpen;
+  els.powerCard.classList.toggle('on', power.on);
+  els.powerTitle.textContent = power.title;
+  els.powerDetail.textContent = stuckOn ? 'You chose "Never open", so it only turns off in Settings' : power.detail;
+  els.powerBtn.textContent = stuckOn ? 'Open that setting' : power.on ? 'Turn off' : 'Turn on';
+  els.powerBtn.classList.toggle('btn-primary', !power.on);
+  toggle(els.snoozeBtn, power.on && !modes.passesDisabled);
+}
+
+function renderSite() {
+  const { siteState, modes, power } = state;
+  toggle(els.siteRow, Boolean(siteState?.supported));
+  if (!siteState?.supported) return;
+
+  const host = siteState.domainKey || siteState.domain;
+  els.siteDomain.textContent = host;
+  els.siteDomain.title = siteState.domain || host;
+  els.siteHint.textContent =
+    siteState.state !== 'allow' && !power.on ? 'Opens as usual while Still is off' : siteState.label || 'This site';
+  for (const b of els.siteControl.querySelectorAll('button')) {
+    const active = b.dataset.action === siteState.state;
+    b.disabled = Boolean(
+      (modes.sessionLocked || modes.neverOpen) && siteState.state === 'block' && b.dataset.action !== 'block'
+    );
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', String(active));
+  }
+}
+
+/** What Still acts on, in words: "Blocks Social media and 2 sites. Wait first: Video." */
+function describeSites({ categories, customRules, pause }) {
+  const list = (action) => {
+    const names = Object.entries(CATEGORY_CATALOG)
+      .filter(([id]) => categories[id].enabled && categories[id].action === action)
+      .map(([, { label }]) => label);
+    const own = customRules.filter((r) => r.action === action).length;
+    if (own > 0) names.push(`${own} of your own`);
+    return names.join(', ');
+  };
+  const blocked = list('block');
+  const waiting = pause.pauseAllWebsites ? 'every other website' : list('pause');
+  const lines = [blocked && `Block: ${blocked}`, waiting && `Wait first: ${waiting}`].filter(Boolean);
+  return lines.length > 0 ? lines : ['None chosen yet'];
+}
+
 function render(resultDraft) {
   if (!state) return;
-  const { config, modes, siteState } = state;
+  const { config, modes } = state;
   applyTheme(config.theme);
 
-  // Current Site Quick Control
-  const siteButtons = els.siteControl.querySelectorAll('button');
-  els.siteControl.classList.toggle('hidden', !siteState?.supported);
-  if (!siteState?.supported) {
-    els.siteDomain.textContent = 'Browser page';
-    els.siteDomain.title = '';
-    els.siteHint.textContent = "Still doesn't work on this page";
-    for (const b of siteButtons) {
-      b.classList.remove('active');
-      b.setAttribute('aria-pressed', 'false');
-      b.disabled = true;
-    }
-  } else {
-    const displayHost = siteState.domainKey || siteState.domain;
-    els.siteDomain.textContent = displayHost;
-    els.siteDomain.title = siteState.domain || displayHost;
-    els.siteHint.textContent = siteState.label || 'Current tab';
-    for (const b of siteButtons) {
-      const active = b.dataset.action === siteState.state;
-      b.disabled = Boolean(
-        (modes.sessionLocked || modes.neverOpen) && siteState.state === 'block' && b.dataset.action !== 'block'
-      );
-      b.classList.toggle('active', active);
-      b.setAttribute('aria-pressed', String(active));
-    }
+  if (modes.activeSession) step = null; // One started from somewhere else
+  toggle(els.setupView, !config.onboarded);
+  toggle(els.homeView, config.onboarded && !step);
+  toggle(els.studyForm, config.onboarded && Boolean(step));
+  if (!config.onboarded) return;
+  if (step) {
+    renderTimerSetup();
+    return;
   }
 
-  // Blocking (reflects effective state including schedules!)
-  els.blockingToggle.checked = Boolean(config.blocking.enabled || modes.scheduleBlockActive);
-  els.blockingToggle.disabled = Boolean(modes.sessionLocked || (modes.neverOpen && els.blockingToggle.checked));
-
-  const activeCategoryCount = Object.values(config.categories).filter(
-    (c) => c.enabled && c.action === 'block'
-  ).length;
-  if (modes.sessionLocked) {
-    els.blockSubtitle.textContent = `Locked until ${formatClock(config.session.endsAt)}`;
-  } else if (!els.blockingToggle.checked) {
-    els.blockSubtitle.textContent = 'Off';
-  } else if (modes.neverOpen) {
-    els.blockSubtitle.textContent = 'Never open, set in Settings';
-  } else if (modes.scheduleBlockActive && !config.blocking.enabled) {
-    els.blockSubtitle.textContent = `On by schedule: ${modes.activeScheduleNames.join(', ')}`;
-  } else if (activeCategoryCount > 0) {
-    els.blockSubtitle.textContent = `${activeCategoryCount} categor${activeCategoryCount === 1 ? 'y' : 'ies'}, your sites`;
-  } else {
-    els.blockSubtitle.textContent = 'Your sites, short videos';
-  }
-  els.blockSubtitle.title = els.blockSubtitle.textContent;
-
-  // Study session
-  els.studyForm.classList.toggle('hidden', modes.activeSession);
-  els.sessionCard.classList.toggle('hidden', !modes.activeSession);
-  if (!modes.activeSession) renderStudyForm();
-
-  // Pause (reflects schedule pause-all too)
-  const pauseEffectiveOn = Boolean(config.pause.enabled || modes.schedulePauseAllActive);
-  els.pauseToggle.checked = pauseEffectiveOn;
-
-  els.pauseSubtitle.textContent =
-    modes.schedulePauseAllActive && !config.pause.enabled
-      ? `On by schedule: ${modes.activeScheduleNames.join(', ')}`
-      : pauseEffectiveOn
-        ? `${config.pause.durationSec} seconds on`
-        : 'Off';
-
-  const effectivePauseAll = Boolean(config.pause.pauseAllWebsites || modes.schedulePauseAllActive);
-  els.pauseScopeSelect.value = effectivePauseAll ? 'all' : 'selected';
-  els.pauseScopeSelect.classList.toggle('hidden', !config.pause.enabled);
-
+  renderPower();
+  renderSite();
+  els.sitesSummary.replaceChildren(
+    ...describeSites(config).map((text) => Object.assign(document.createElement('div'), { textContent: text }))
+  );
+  toggle(els.timerRow, !modes.activeSession);
   renderFinished(resultDraft);
-
-  els.snoozeBtn.classList.toggle('hidden', Boolean(modes.snoozed || modes.passesDisabled || !modes.blockingActive));
-  els.resumeSnoozeBtn.classList.toggle('hidden', !modes.snoozed);
   renderLiveStatus();
 }
 
@@ -567,11 +652,11 @@ function confirmLockedSession() {
 
   return new Promise((resolve) => {
     const endClock = formatClock(computeSessionEnd(Date.now(), plan.minutes, plan.parts, plan.breakMinutes));
-    els.lockConfirmTitle.textContent = `Start a ${plan.mode} session?`;
+    els.lockConfirmTitle.textContent = "Start? You can't stop it.";
     els.lockConfirmDesc.textContent =
       plan.mode === 'strict'
-        ? `Until ${endClock}, blocked and paused sites won't open at all. You can't stop or snooze this.`
-        : `The session runs until ${endClock}. You can't stop or snooze it.`;
+        ? `Until ${endClock}, none of your sites will open, not even the ones that only make you wait.`
+        : `The timer runs until ${endClock}, and can't be turned off before then.`;
 
     const releaseTrap = setupModalTrap(
       els.lockConfirmOverlay,
@@ -602,8 +687,6 @@ function confirmLockedSession() {
 async function startSession() {
   plan = sanitizeStudyPlan(plan);
   saveDraft();
-  els.customMinutesInput.value = plan.minutes;
-  renderStudyForm();
 
   const approved = await confirmLockedSession();
   if (!approved) return;
@@ -615,23 +698,41 @@ async function startSession() {
   if (result) await saveResult(finished, result);
   const res = await starting;
   if (!res?.ok) {
-    showToast(res?.error || 'Could not start the session');
+    showToast(res?.error || 'Could not start the timer');
   } else {
+    step = null;
     await clearStudyDraft(); // The plan is saved as the last one used
     if (finished && !result) await saveResult(finished, '');
   }
   await loadState();
-  if (res?.ok) focusFirst(els.endSessionBtn, els.dial);
+  if (res?.ok) focusFirst(els.dial);
 }
 
 // Event Listeners
 els.openOptionsBtn.addEventListener('click', () => openSettings(''));
+els.startSetupBtn.addEventListener('click', () => openSettings('welcome'));
+els.changeSitesBtn.addEventListener('click', () => openSettings('sites'));
+els.todayStats.addEventListener('click', () => openSettings('log'));
 
-els.resumeSnoozeBtn.addEventListener('click', async () => {
-  const res = await sendMsg({ type: 'CANCEL_SNOOZE' });
+els.powerBtn.addEventListener('click', async () => {
+  const { on } = state.power;
+  if (on && state.modes.neverOpen) {
+    openSettings('strictness');
+    return;
+  }
+  if (on && !(await confirmWithFriction('Hold the button to turn Still off.'))) return;
+  const res = await sendMsg({ type: 'SET_POWER', on: !on });
+  if (!res?.ok) showToast(res?.error || 'Something went wrong. Please try again.');
   await loadState();
-  showToast(res?.ok ? 'Resumed' : res?.error || 'Could not resume');
-  focusFirst(els.snoozeBtn, els.blockingToggle);
+});
+
+els.snoozeBtn.addEventListener('click', async () => {
+  const ok = await confirmWithFriction('Hold the button to turn Still off for 5 minutes.');
+  if (!ok) return;
+  const res = await sendMsg({ type: 'SNOOZE', minutes: 5 });
+  if (!res?.ok) showToast(res?.error || 'Something went wrong. Please try again.');
+  await loadState();
+  focusFirst(els.powerBtn);
 });
 
 els.siteControl.addEventListener('click', async (e) => {
@@ -653,7 +754,7 @@ els.siteControl.addEventListener('click', async (e) => {
     !state.siteState.isExplicit &&
     !state.modes.pauseAllActive;
   if (alreadyNaturallyAllowed) {
-    showToast(`${domainKey} is already allowed`);
+    showToast(`${domainKey} already opens`);
     return;
   }
 
@@ -664,80 +765,43 @@ els.siteControl.addEventListener('click', async (e) => {
   }
   await loadState();
 
-  if (action === 'block' && !state.modes.blockingActive) {
-    showToast(`${domainKey} will be blocked once blocking is on`);
-  } else if (action === 'pause' && !state.modes.pauseActive) {
-    showToast(`${domainKey} will be paused once pause is on`);
-  } else {
-    const labels = { allow: 'allowed', pause: 'paused', block: 'blocked' };
-    showToast(`${domainKey} is now ${labels[action]}`);
-  }
+  const effects = { allow: 'always opens', pause: 'makes you wait first', block: 'is blocked' };
+  const later = action !== 'allow' && !state.power.on;
+  showToast(`${domainKey} ${effects[action]}${later ? ' once Still is on' : ' now'}`);
 });
 
-els.blockingToggle.addEventListener('change', async () => {
-  if (!state) return;
-  const turningOn = els.blockingToggle.checked;
+els.openTimerBtn.addEventListener('click', () => showStep('stepLength'));
 
-  if (!turningOn) {
-    if (state.modes.scheduleBlockActive && !state.config.blocking.enabled && !state.modes.activeSession) {
-      els.blockingToggle.checked = true;
-      showToast('A schedule turned this on. Change it in Settings.');
-      return;
-    }
-
-    const ok = await confirmWithFriction('Hold the button to turn off blocking.');
-    if (!ok) {
-      els.blockingToggle.checked = true;
-      return;
-    }
-  }
-
-  const res = await sendMsg({ type: 'SET_SWITCHES', blocking: turningOn });
-  if (!res?.ok) {
-    showToast(res?.error || 'Could not update setting');
-  } else if (!turningOn && state.modes.activeSession) {
-    showToast('Sites stay blocked until the session ends');
-  } else if (!turningOn && state.modes.scheduleBlockActive) {
-    showToast('A schedule is still keeping blocking on');
-  }
-  await loadState();
+els.stepBackBtn.addEventListener('click', () => {
+  const steps = getSteps();
+  showStep(steps[steps.indexOf(step) - 1] || null);
 });
 
 els.lengthControl.addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-minutes]');
-  if (!btn || !plan) return;
-  customLength = btn.dataset.minutes === 'other';
-  if (customLength) {
+  const minutes = e.target.closest('button[data-minutes]')?.dataset.minutes;
+  if (!minutes) return;
+  if (minutes === 'repeat') {
+    const { note } = plan; // May have been typed since
+    plan = createPlan(state.config, null);
+    plan.note = note || plan.note;
+    saveDraft();
+    showStep('stepMode');
+  } else if (minutes === 'other') {
+    toggle(els.otherLengthBtn, false);
+    toggle(els.customMinutesField, true);
     els.customMinutesInput.value = plan.minutes;
+    els.customMinutesInput.select();
   } else {
-    plan.minutes = Number(btn.dataset.minutes);
-    plan.parts = Math.max(1, Math.round(plan.minutes / 30));
-    els.customMinutesInput.value = plan.minutes;
+    setLength(Number(minutes));
   }
-  renderStudyForm();
-  saveDraft();
-  if (customLength) els.customMinutesInput.select();
 });
 
-els.customMinutesInput.addEventListener('input', () => {
-  const minutes = Number(els.customMinutesInput.value);
-  if (!plan || !Number.isInteger(minutes) || minutes < 1 || minutes > MAX_SESSION_MINUTES) return;
-  plan.minutes = minutes;
-  plan.parts = Math.max(1, Math.round(minutes / 30));
-  renderStudyForm();
-  saveDraft();
+els.customMinutesBtn.addEventListener('click', () => {
+  if (els.customMinutesInput.reportValidity()) setLength(Number(els.customMinutesInput.value));
 });
 
-els.partsSelect.addEventListener('change', () => {
-  plan.parts = Number(els.partsSelect.value);
-  renderStudyForm();
-  saveDraft();
-});
-
-els.breakSelect.addEventListener('change', () => {
-  plan.breakMinutes = Number(els.breakSelect.value);
-  renderStudyForm();
-  saveDraft();
+els.customBreaksBtn.addEventListener('click', () => {
+  setBreaks(Number(els.partsSelect.value), Number(els.breakSelect.value));
 });
 
 els.typeSelect.addEventListener('change', () => {
@@ -753,6 +817,13 @@ els.typeSelect.addEventListener('change', () => {
 els.noteInput.addEventListener('input', () => {
   plan.note = els.noteInput.value;
   saveDraft();
+});
+
+els.studyForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  // Enter in the box for minutes submits the form, but there are questions left
+  if (step === 'stepLength') els.customMinutesBtn.click();
+  else if (step === 'stepMode') await startSession();
 });
 
 els.resultInput.addEventListener('input', () => {
@@ -775,91 +846,32 @@ async function finishAsking(result) {
     saveDraft();
   }
   await loadState();
-  focusFirst(els.startSessionBtn);
+  focusFirst(els.openTimerBtn);
   if (result) showToast('Added to your work log');
 }
 
-els.todayStats.addEventListener('click', () => openSettings(els.todayStats.dataset.opens));
-
-els.modeControl.addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-mode]');
-  if (!btn || !plan) return;
-  plan.mode = btn.dataset.mode;
-  chosenMode = plan.mode;
-  renderStudyForm();
-  saveDraft();
-});
-
-els.studyForm.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  if (plan) await startSession();
-});
-
 els.endSessionBtn.addEventListener('click', async () => {
-  const ok = await confirmWithFriction('Hold the button to end the session early.');
+  const ok = await confirmWithFriction('Hold the button to stop the timer early.');
   if (!ok) return;
   const res = await sendMsg({ type: 'END_SESSION' });
   if (!res?.ok) {
-    showToast(res?.error || 'The session is locked');
+    showToast(res?.error || "The timer couldn't be stopped");
     return;
   }
   await loadState();
-  showToast('Session ended');
-  focusFirst(els.resultInput, els.startSessionBtn);
+  showToast(state.power.on ? 'Timer stopped. Still is on.' : 'Timer stopped. Still is off.');
+  focusFirst(els.resultInput, els.powerBtn);
 });
 
-els.pauseToggle.addEventListener('change', async () => {
-  if (!state) return;
-  const turningOn = els.pauseToggle.checked;
-
-  if (!turningOn && state.modes.schedulePauseAllActive && !state.config.pause.enabled) {
-    els.pauseToggle.checked = true;
-    showToast('A schedule turned this on. Change it in Settings.');
-    return;
-  }
-
-  const res = await sendMsg({ type: 'SET_SWITCHES', pause: turningOn });
-  if (!res?.ok) showToast(res?.error || 'Could not update setting');
-  await loadState();
-});
-
-els.pauseScopeSelect.addEventListener('change', async () => {
-  if (!state) return;
-  const pauseAll = els.pauseScopeSelect.value === 'all';
-  const res = await sendMsg({ type: 'SET_SWITCHES', pauseAll });
-  await loadState();
-  if (!res?.ok) showToast(res?.error || 'Could not update setting');
-  else if (pauseAll) showToast('Pausing every website');
-  else if (state.modes.schedulePauseAllActive) showToast('A schedule is still pausing every website');
-  else showToast('Pausing selected sites only');
-});
-
-els.snoozeBtn.addEventListener('click', async () => {
-  const ok = await confirmWithFriction('Hold the button to snooze for 5 minutes.');
-  if (!ok) return;
-  const res = await sendMsg({ type: 'SNOOZE', minutes: 5 });
-  if (!res?.ok) {
-    showToast(res?.error || 'Cannot snooze right now');
-    return;
-  }
-  await loadState();
-  showToast('Snoozed for 5 minutes');
-  focusFirst(els.resumeSnoozeBtn);
-});
-
-// Live countdown ticker for both study sessions and snooze
+// Keeps the countdown right, and notices when a timer, break or schedule is over
 timerInterval = setInterval(() => {
   if (!state) return;
   const now = Date.now();
-  if (state.modes.snoozed && state.config.snoozeUntil && now >= state.config.snoozeUntil) {
-    loadState();
-    return;
-  }
-  if (state.modes.activeSession && now >= state.modes.phase.phaseEndsAt) {
-    loadState();
-    return;
-  }
-  renderLiveStatus();
+  const { config, modes } = state;
+  const snoozeOver = modes.snoozed && now >= config.snoozeUntil;
+  const phaseOver = modes.activeSession && now >= modes.phase.phaseEndsAt;
+  if (snoozeOver || phaseOver) loadState();
+  else renderLiveStatus();
 }, 1000);
 
 window.addEventListener('pagehide', () => clearInterval(timerInterval));

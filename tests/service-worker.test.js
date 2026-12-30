@@ -90,7 +90,7 @@ test('a locked session refuses everything that would loosen blocking', async () 
   const refused = [
     await send({ type: 'END_SESSION' }),
     await send({ type: 'SNOOZE', minutes: 5 }),
-    await send({ type: 'SET_SWITCHES', blocking: false }),
+    await send({ type: 'SET_POWER', on: false }),
     await start(),
     await send({ type: 'SET_SITE_RULE', pattern: 'reddit.com', action: 'allow' }),
     await change((c) => (c.categories.social.enabled = false)),
@@ -117,8 +117,59 @@ test('a backup made during a snooze does not turn blocking off', async () => {
   assert.deepEqual([res.ok, res.modes.snoozed, res.modes.blockingActive], [true, false, true]);
 });
 
+test('one switch turns everything on and off', async () => {
+  const off = await send({ type: 'SET_POWER', on: false });
+  assert.deepEqual([off.modes.blockingActive, off.modes.pauseActive, off.config.snoozeUntil], [false, false, null]);
+  const on = await send({ type: 'SET_POWER', on: true });
+  assert.deepEqual([on.modes.blockingActive, on.modes.pauseActive], [true, true]);
+
+  await start();
+  const ended = await send({ type: 'SET_POWER', on: false });
+  assert.deepEqual([ended.modes.activeSession, ended.modes.blockingActive], [false, false]);
+});
+
+test('the keyboard shortcut works like the switch', async () => {
+  const press = async () => {
+    await listeners.command('toggle-blocking');
+    const { modes } = await send({ type: 'GET_STATE' });
+    return [modes.blockingActive, modes.pauseActive];
+  };
+  assert.deepEqual([await press(), await press()], [[false, false], [true, true]]);
+});
+
+test('turning off works during a schedule, until the schedule would have ended', async () => {
+  const config = await getConfig();
+  const allDays = [0, 1, 2, 3, 4, 5, 6];
+  const schedule = { id: 's', name: 'S', enabled: true, days: allDays, applyBlock: true, applyPauseAll: false };
+  // From an hour ago until an hour from now
+  const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
+  Object.assign(schedule, { start: clock(Date.now() - 3_600_000), end: clock(Date.now() + 3_600_000) });
+  config.schedules = [schedule];
+  config.blocking.enabled = config.pause.enabled = false;
+  const during = await send({ type: 'UPDATE_CONFIG', config });
+  assert.deepEqual([during.modes.blockingActive, during.modes.pauseActive], [true, true]);
+
+  const off = await send({ type: 'SET_POWER', on: false });
+  assert.equal(off.modes.blockingActive, false);
+  assert.equal(clock(off.config.snoozeUntil), schedule.end);
+});
+
+test('"Never open" cannot be turned off with the switch', async () => {
+  const config = await getConfig();
+  config.blocking.strictness = 'strict';
+  await send({ type: 'UPDATE_CONFIG', config });
+  assert.equal((await send({ type: 'SET_POWER', on: false })).ok, false);
+});
+
+test('nothing is blocked on a fresh install until setup is done', async () => {
+  globalThis.chrome.tabs.create = async () => {};
+  await listeners.installed({ reason: 'install' });
+  const { modes } = await send({ type: 'GET_STATE' });
+  assert.deepEqual([modes.blockingActive, modes.pauseActive], [false, false]);
+});
+
 test('web pages can only ask about themselves', async () => {
-  for (const type of ['GET_STATE', 'START_SESSION', 'END_SESSION', 'SNOOZE', 'UPDATE_CONFIG', 'SAVE_WORK', 'DELETE_WORK', 'IMPORT_HISTORY', 'CLEAR_STATS', 'RENAME_WORK_TYPE', 'SET_WORK_RESULT']) {
+  for (const type of ['GET_STATE', 'START_SESSION', 'END_SESSION', 'SNOOZE', 'SET_POWER', 'UPDATE_CONFIG', 'SAVE_WORK', 'DELETE_WORK', 'IMPORT_HISTORY', 'CLEAR_STATS', 'RENAME_WORK_TYPE', 'SET_WORK_RESULT']) {
     assert.equal((await send({ type }, webPage)).ok, false, type);
   }
   const res = await send({ type: 'EVALUATE_URL', url: 'https://reddit.com/' }, webPage);

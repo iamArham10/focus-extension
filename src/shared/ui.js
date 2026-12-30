@@ -2,6 +2,8 @@
  * Small helpers shared by the popup, settings and blocked page.
  */
 
+import { getScheduleChange, getTurnOnTime } from './schedule.js';
+
 export function applyTheme(theme) {
   try {
     localStorage.setItem('theme', theme); // For theme.js, which can't wait for the settings
@@ -24,6 +26,36 @@ export function formatCountdown(ms) {
 
 export function formatClock(ms) {
   return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+/** "5:00 PM" today, "Mon 9:00 AM" on another day. */
+export function formatWhen(ms, nowMs = Date.now()) {
+  if (new Date(ms).toDateString() === new Date(nowMs).toDateString()) return formatClock(ms);
+  return `${new Date(ms).toLocaleDateString([], { weekday: 'short' })} ${formatClock(ms)}`;
+}
+
+/** Whether Still is on, and what will change that. Used wherever the on/off button is. */
+export function describePower(config, modes, nowMs = Date.now()) {
+  if (modes.activeSession && !modes.snoozed) {
+    return { on: true, title: 'Focus timer is on', detail: `Ends at ${formatWhen(config.session.endsAt, nowMs)}` };
+  }
+  if (!modes.snoozed && config.blocking.enabled) {
+    return { on: true, title: 'Still is on', detail: 'Until you turn it off' };
+  }
+  if (!modes.snoozed && (modes.scheduleBlockActive || modes.schedulePauseAllActive)) {
+    const change = getScheduleChange(config.schedules, nowMs);
+    return {
+      on: true,
+      title: 'Still is on',
+      detail: change ? `Your schedule turns it off at ${formatWhen(change, nowMs)}` : 'Turned on by your schedule'
+    };
+  }
+  const turnOnTime = getTurnOnTime(config, nowMs);
+  return {
+    on: false,
+    title: 'Still is off',
+    detail: turnOnTime ? `Turns on by itself at ${formatWhen(turnOnTime, nowMs)}` : 'Every site opens as usual'
+  };
 }
 
 /** "Break", "Focus 2 of 4", or "Focus" for a session without breaks. */

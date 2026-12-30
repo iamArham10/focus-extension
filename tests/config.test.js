@@ -22,6 +22,17 @@ test('saved settings survive being read back', () => {
   assert.deepEqual(mergeConfig(JSON.parse(JSON.stringify(config))), config);
 });
 
+test('older settings with two switches become one', () => {
+  const read = (blocking, pause) => {
+    const config = mergeConfig({ blocking: { enabled: blocking }, pause: { enabled: pause } });
+    return [config.blocking.enabled, config.pause.enabled];
+  };
+  assert.deepEqual(read(true, false), [true, true]);
+  assert.deepEqual(read(false, true), [true, true]);
+  assert.deepEqual(read(false, false), [false, false]);
+  assert.deepEqual(read(false, undefined), [false, false]);
+});
+
 test('a strict session is always locked', () => {
   assert.equal(mergeConfig({ session: { active: true, strict: true, locked: false } }).session.locked, true);
 });

@@ -9,25 +9,43 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body class="loading">
-  <div class="face">
-    <header class="header">
-      <strong>Still</strong>
-      <button id="todayStats" type="button" class="btn-link" title="Open work log"></button>
-      <button id="openOptionsBtn" type="button" class="btn-link">Settings</button>
-    </header>
+  <header class="header">
+    <strong>Still</strong>
+    <button id="openOptionsBtn" type="button" class="btn-link">Settings</button>
+  </header>
 
-    <div id="dial" class="dial" tabindex="-1">
-      <svg id="dialSvg" aria-hidden="true"></svg>
-      <div class="dial-text">
-        <div id="sessionPhase"></div>
-        <div id="sessionTimer" class="dial-time"></div>
-        <div id="dialNote" class="dial-note"></div>
+  <!-- Before setup is done, this is all there is -->
+  <section id="setupView" class="panel hidden">
+    <h1>Let's set up Still</h1>
+    <p>Three short questions. Nothing is blocked until you're done.</p>
+    <button id="startSetupBtn" type="button" class="btn btn-primary btn-big">Start setup</button>
+  </section>
+
+  <div id="homeView" class="hidden">
+    <!-- The one switch -->
+    <section id="powerCard" class="power">
+      <h1 id="powerTitle"></h1>
+      <p id="powerDetail"></p>
+      <button id="powerBtn" type="button" class="btn btn-big"></button>
+      <button id="snoozeBtn" type="button" class="btn-link">Turn off for 5 minutes</button>
+    </section>
+
+    <!-- Takes the place of the switch while a focus timer runs -->
+    <section id="sessionCard" class="session-card hidden">
+      <div id="dial" class="dial" tabindex="-1">
+        <svg id="dialSvg" aria-hidden="true"></svg>
+        <div class="dial-text">
+          <div id="sessionPhase"></div>
+          <div id="sessionTimer" class="dial-time"></div>
+        </div>
       </div>
-    </div>
+      <div id="sessionWork" class="session-work"></div>
+      <div id="sessionNext"></div>
+      <button id="endSessionBtn" type="button" class="btn btn-big">Stop the timer</button>
+    </section>
 
     <form id="finishForm" class="finish hidden">
-      <div id="finishStatus"></div>
-      <div id="finishTitle" class="finish-title"></div>
+      <div id="finishTitle" class="row-title"></div>
       <div class="finish-row">
         <input id="resultInput" type="text" maxlength="200" autocomplete="off" placeholder="What did you get done?" aria-label="What did you get done? Optional">
         <button type="submit" class="btn">Save</button>
@@ -35,83 +53,82 @@
       <button id="skipResultBtn" type="button" class="btn-link">Skip</button>
     </form>
 
-    <div id="sessionCard" class="session-card hidden">
-      <div id="sessionWork" class="session-work"></div>
-      <div id="sessionNext"></div>
-      <button id="endSessionBtn" type="button" class="btn">End session</button>
+    <div id="siteRow" class="row row-stacked">
+      <div class="row-text">
+        <div id="siteDomain" class="row-title"></div>
+        <div id="siteHint" class="hint"></div>
+      </div>
+      <div id="siteControl" class="choice" role="group" aria-label="What to do with this website">
+        <button type="button" data-action="allow" aria-pressed="false">Open</button>
+        <button type="button" data-action="pause" aria-pressed="false">Wait first</button>
+        <button type="button" data-action="block" aria-pressed="false">Block</button>
+      </div>
     </div>
+
+    <div class="row">
+      <div class="row-text">
+        <div class="row-title">Your sites</div>
+        <div id="sitesSummary" class="hint"></div>
+      </div>
+      <button id="changeSitesBtn" type="button" class="btn">Change</button>
+    </div>
+
+    <div id="timerRow" class="row">
+      <div class="row-text">
+        <div class="row-title">Focus timer</div>
+        <div class="hint">Blocks your sites until time is up</div>
+      </div>
+      <button id="openTimerBtn" type="button" class="btn">Set up</button>
+    </div>
+
+    <button id="todayStats" type="button" class="btn-link today hidden" title="Open work log"></button>
   </div>
 
-  <form id="studyForm">
-    <div id="lengthControl" class="choice" role="group" aria-label="How long to study">
-      <button type="button" data-minutes="30" aria-pressed="false">30 min</button>
-      <button type="button" data-minutes="60" aria-pressed="false">1 hour</button>
-      <button type="button" data-minutes="120" aria-pressed="false">2 hours</button>
-      <button type="button" data-minutes="other" aria-pressed="false">Other</button>
+  <!-- Focus timer: one question at a time -->
+  <form id="studyForm" class="panel hidden">
+    <div class="step-bar">
+      <button id="stepBackBtn" type="button" class="btn-link">Back</button>
+      <span id="stepCount"></span>
     </div>
-    <div class="plan-row">
-      <label id="customMinutesField" class="hidden">
-        <input id="customMinutesInput" type="number" min="1" max="480" required aria-label="Minutes to study">
-        <span aria-hidden="true">min</span>
-      </label>
-      <label id="splitField">
-        <span id="splitWord">Split</span>
+
+    <section id="stepLength">
+      <h1 tabindex="-1">How long do you want to focus?</h1>
+      <div id="lengthControl" class="options">
+        <button type="button" id="repeatBtn" class="option" data-minutes="repeat">Same as last time<small id="repeatHint"></small></button>
+        <button type="button" class="option" data-minutes="30">30 minutes</button>
+        <button type="button" class="option" data-minutes="60">1 hour</button>
+        <button type="button" class="option" data-minutes="120">2 hours</button>
+        <button type="button" id="otherLengthBtn" class="option" data-minutes="other">Another length</button>
+      </div>
+      <div id="customMinutesField" class="own hidden">
+        <label for="customMinutesInput">Minutes</label>
+        <input id="customMinutesInput" type="number" min="1" max="480" required>
+        <button id="customMinutesBtn" type="button" class="btn btn-primary">Next</button>
+      </div>
+    </section>
+
+    <section id="stepBreaks">
+      <h1 tabindex="-1">Do you want breaks?</h1>
+      <div id="breakOptions" class="options"></div>
+      <div id="customBreaks" class="own hidden">
         <select id="partsSelect" aria-label="Split into"></select>
-      </label>
-      <label id="breakField">
         <select id="breakSelect" aria-label="Length of breaks"></select>
-      </label>
-    </div>
-    <div class="plan-row">
-      <select id="typeSelect" aria-label="Type of work"></select>
-      <input id="noteInput" type="text" maxlength="200" autocomplete="off" placeholder="Working on… (optional)" aria-label="What are you working on? Optional">
-    </div>
-    <div id="modeControl" class="choice" role="group" aria-label="How strict the session is">
-      <button type="button" data-mode="normal" aria-pressed="false">Normal</button>
-      <button type="button" data-mode="locked" aria-pressed="false">Locked</button>
-      <button type="button" data-mode="strict" aria-pressed="false">Strict</button>
-    </div>
-    <p id="modeHint" class="mode-hint"></p>
-    <button type="submit" id="startSessionBtn" class="btn btn-primary start-btn">Start</button>
+        <button id="customBreaksBtn" type="button" class="btn btn-primary">Next</button>
+      </div>
+    </section>
+
+    <section id="stepMode">
+      <h1 tabindex="-1">Can you stop early?</h1>
+      <div id="modeControl" class="options" role="group" aria-label="Can you stop early?"></div>
+      <div class="label">What are you working on?</div>
+      <div class="work-row">
+        <select id="typeSelect" aria-label="Type of work"></select>
+        <input id="noteInput" type="text" maxlength="200" autocomplete="off" placeholder="Note (optional)" aria-label="Note, optional">
+      </div>
+      <p id="planSummary"></p>
+      <button type="submit" id="startSessionBtn" class="btn btn-primary btn-big">Start</button>
+    </section>
   </form>
-
-  <div class="row">
-    <div class="row-text">
-      <div id="siteDomain" class="row-title"></div>
-      <div id="siteHint" class="hint"></div>
-    </div>
-    <div id="siteControl" class="choice" role="group" aria-label="Rule for current website">
-      <button type="button" data-action="allow" aria-pressed="false">Allow</button>
-      <button type="button" data-action="pause" aria-pressed="false">Pause</button>
-      <button type="button" data-action="block" aria-pressed="false">Block</button>
-    </div>
-  </div>
-
-  <div class="row">
-    <div class="row-text">
-      <label for="blockingToggle" class="row-title">Always block distracting sites</label>
-      <div class="hint">
-        <span id="blockSubtitle"></span>
-        <button id="snoozeBtn" type="button" class="btn-link">Snooze 5 min</button>
-        <button id="resumeSnoozeBtn" type="button" class="btn-link hidden">Resume now</button>
-      </div>
-    </div>
-    <input id="blockingToggle" type="checkbox" role="switch" class="switch" aria-describedby="blockSubtitle">
-  </div>
-
-  <div class="row">
-    <div class="row-text">
-      <label for="pauseToggle" class="row-title">Pause before opening</label>
-      <div class="hint">
-        <span id="pauseSubtitle"></span>
-        <select id="pauseScopeSelect" class="inline-select" aria-label="Which sites to pause">
-          <option value="selected">selected sites</option>
-          <option value="all">every website</option>
-        </select>
-      </div>
-    </div>
-    <input id="pauseToggle" type="checkbox" role="switch" class="switch" aria-describedby="pauseSubtitle">
-  </div>
 
   <!-- Press and hold to confirm -->
   <div id="frictionOverlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="frictionTitle" aria-describedby="frictionDesc">
@@ -126,7 +143,7 @@
     </div>
   </div>
 
-  <!-- Confirm starting a timer that cannot be stopped -->
+  <!-- Confirm starting a timer that can't be stopped -->
   <div id="lockConfirmOverlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="lockConfirmTitle" aria-describedby="lockConfirmDesc">
     <div class="dialog">
       <h2 id="lockConfirmTitle">Start a locked session?</h2>

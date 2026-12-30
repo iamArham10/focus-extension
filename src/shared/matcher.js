@@ -579,7 +579,7 @@ export function getSiteRuleState(urlString, config, modesArg = null, nowMs = Dat
         isSubpath: false,
         isSafeListed: true,
         isExplicit: false,
-        label: 'Never paused'
+        label: 'Always opens'
       };
     }
 
@@ -593,24 +593,17 @@ export function getSiteRuleState(urlString, config, modesArg = null, nowMs = Dat
       isSubpath: false,
       isSafeListed: safeListed,
       isExplicit: false,
-      label: modes.snoozed
-        ? 'Snoozed'
-        : pauseAllOn
-          ? 'Paused with every other site'
-          : 'Allowed'
+      label: pauseAllOn ? 'Like every other site' : 'Not on your list'
     };
   }
 
   // Say why the rule isn't in force, if it isn't
   let label = matched.label;
-  if (modes.snoozed) {
-    label = 'Snoozed';
-  } else if (matched.action === 'block' && !modes.blockingActive) {
-    label = modes.breakOpensSites ? 'Open on this break' : 'Blocking is off';
-  } else if (matched.action === 'pause' && !modes.pauseActive) {
-    label = 'Pause is off';
+  const isInForce = matched.action === 'block' ? modes.blockingActive : modes.pauseActive;
+  if (matched.action !== 'allow' && !isInForce) {
+    label = modes.breakOpensSites && !modes.snoozed ? 'Open on this break' : 'Opens while Still is off';
   } else if (matched.action === 'pause' && safeListed) {
-    label = 'Never paused';
+    label = 'Always opens';
   }
 
   return {

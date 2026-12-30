@@ -55,9 +55,10 @@ test('a site unticked in a blocked category opens', () => {
   assert.equal(listPatterns(config, 'block').includes('reddit.com'), false);
 });
 
-test('pausing nothing while pause is off', () => {
+test('pausing nothing while Still is off', () => {
   const config = make((c) => c.customRules.push({ id: 'a', pattern: 'example.com', action: 'pause' }));
   assert.equal(decide('https://example.com/', config), 'pause');
+  config.blocking.enabled = false;
   config.pause.enabled = false;
   assert.equal(decide('https://example.com/', config), 'allow');
 });

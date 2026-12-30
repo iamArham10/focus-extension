@@ -5,7 +5,9 @@ import { getDialSegments } from '../src/shared/dial.js';
 import {
   computeSessionEnd,
   getEffectiveModes,
+  getScheduleChange,
   getSessionPhase,
+  getTurnOnTime,
   isScheduleActiveAt,
   parseTimeToMinutes
 } from '../src/shared/schedule.js';
@@ -60,6 +62,30 @@ test('isScheduleActiveAt evaluates overnight schedules across midnight', () => {
   assert.equal(isScheduleActiveAt(nightSched, makeLocalTime(2026, 12, 29, 7, 0)), false);
   // Tuesday 22:30 -> NOT active (Tuesday not in days)
   assert.equal(isScheduleActiveAt(nightSched, makeLocalTime(2026, 12, 29, 22, 30)), false);
+});
+
+test('getScheduleChange finds when schedules next turn on or off', () => {
+  const work = { enabled: true, days: [1, 2, 3, 4, 5], start: '09:00', end: '17:00', applyBlock: true };
+  // 2026-12-25 is a Friday
+  assert.equal(getScheduleChange([work], makeLocalTime(2026, 12, 25, 10, 0)), makeLocalTime(2026, 12, 25, 17, 0));
+  assert.equal(getScheduleChange([work], makeLocalTime(2026, 12, 25, 18, 0)), makeLocalTime(2026, 12, 28, 9, 0));
+  assert.equal(getScheduleChange([{ ...work, enabled: false }], makeLocalTime(2026, 12, 25, 10, 0)), null);
+});
+
+test('getTurnOnTime knows whether Still comes back on after being off for a while', () => {
+  const cfg = createDefaultConfig();
+  const now = makeLocalTime(2026, 12, 25, 10, 0); // A Friday
+  cfg.snoozeUntil = now + 5 * 60_000;
+  assert.equal(getTurnOnTime(cfg, now), cfg.snoozeUntil);
+
+  // Turned off during a schedule: next on when the schedule next starts, not when it ends
+  cfg.blocking.enabled = cfg.pause.enabled = false;
+  Object.assign(cfg.schedules[0], { enabled: true });
+  cfg.snoozeUntil = makeLocalTime(2026, 12, 25, 17, 0);
+  assert.equal(getTurnOnTime(cfg, now), makeLocalTime(2026, 12, 28, 9, 0));
+
+  cfg.schedules = [];
+  assert.equal(getTurnOnTime(cfg, now), null);
 });
 
 test('getEffectiveModes handles Focus Sessions, Schedules, and Snooze priority', () => {

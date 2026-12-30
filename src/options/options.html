@@ -9,67 +9,102 @@
   <link rel="stylesheet" href="options.css">
 </head>
 <body class="loading">
-  <!-- First run -->
+  <!-- First run: one question per screen -->
   <main id="welcomeView" class="page hidden">
-    <h1>Set up Still</h1>
+    <p id="welcomeCount" class="muted"></p>
+    <progress id="welcomeProgress" max="3" value="1" aria-hidden="true"></progress>
 
-    <h2>What should Still do with these sites?</h2>
-    <p>Block stops a site from opening. Pause makes you wait a few seconds first.</p>
-    <table id="welcomeCategories" class="table"></table>
+    <form id="welcomeForm" novalidate>
+      <section class="welcome-step" data-step="1">
+        <h1 tabindex="-1">Which sites distract you?</h1>
+        <p>Pick as many as you like.</p>
+        <div id="welcomeCategories" class="cards"></div>
+        <label for="welcomeSiteInput" class="welcome-label">Any other sites?</label>
+        <div class="add-rule">
+          <input id="welcomeSiteInput" type="text" placeholder="example.com" aria-describedby="welcomeError">
+          <button id="welcomeAddBtn" type="button" class="btn">Add</button>
+        </div>
+        <div id="welcomeSites" class="chips"></div>
+      </section>
 
-    <h2>Pause</h2>
-    <p class="field">
-      <label for="welcomeDuration">Wait time</label>
-      <select id="welcomeDuration"></select>
-    </p>
-    <label class="check">
-      <input id="welcomePauseAll" type="checkbox">
-      <span>Pause before every website, not just the ones above
-        <small>Login and payment pages, search engines and localhost are skipped.</small></span>
-    </label>
+      <section class="welcome-step" data-step="2">
+        <h1 tabindex="-1">What should happen when you open one?</h1>
+        <p>You can change this for each site later.</p>
+        <div id="welcomeActions" class="cards"></div>
+      </section>
 
-    <p class="actions">
-      <button id="finishWelcomeBtn" type="button" class="btn btn-primary">Save</button>
-      <button id="skipWelcomeBtn" type="button" class="btn-link">Skip to all settings</button>
-    </p>
+      <section class="welcome-step" data-step="3">
+        <h1 tabindex="-1">When should Still be on?</h1>
+        <p>You can always turn it on or off yourself too.</p>
+        <div id="welcomeTimes" class="cards"></div>
+        <div id="welcomeSchedule" class="welcome-schedule">
+          <div id="welcomeDays" class="schedule-row" role="group" aria-label="Days"></div>
+          <div class="schedule-times">
+            <input id="welcomeStart" type="time" aria-label="Start time">
+            to
+            <input id="welcomeEnd" type="time" aria-label="End time">
+          </div>
+        </div>
+      </section>
+
+      <section class="welcome-step" data-step="4">
+        <h1 id="welcomeDoneTitle" tabindex="-1"></h1>
+        <p id="welcomeDoneDetail"></p>
+        <h2>To turn it on or off</h2>
+        <ol class="how">
+          <li><img src="../../icons/icon-48.png" alt="" width="32" height="32"><span>Click the Still icon at the top right of your browser.
+            <small>Not there? Click the puzzle piece, then the pin next to Still.</small></span></li>
+          <li><span class="how-btn" aria-hidden="true">Turn off</span><span>Press the big button.
+            <small>Yellow means Still is on. Dark means it's off.</small></span></li>
+        </ol>
+      </section>
+
+      <p id="welcomeError" class="error hidden" role="alert"></p>
+      <p class="actions">
+        <button id="welcomeNextBtn" type="submit" class="btn btn-primary btn-big">Next</button>
+        <button id="welcomeBackBtn" type="button" class="btn btn-big">Back</button>
+        <button id="welcomeSettingsBtn" type="button" class="btn-link">See all settings</button>
+      </p>
+    </form>
   </main>
 
   <!-- Settings -->
   <div id="dashboardView" class="layout">
     <div class="side">
       <h1>Still</h1>
+      <div id="powerBox" class="power-box">
+        <strong id="powerTitle"></strong>
+        <span id="powerDetail"></span>
+        <button id="powerBtn" type="button" class="btn"></button>
+      </div>
       <div class="tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
         <button type="button" class="tab active" role="tab" aria-selected="true" id="tab-button-sites" aria-controls="tab-sites" data-tab="sites">Sites</button>
-        <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-pause" aria-controls="tab-pause" data-tab="pause">Pause</button>
-        <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-focus" aria-controls="tab-focus" data-tab="focus">Blocking</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-schedule" aria-controls="tab-schedule" data-tab="schedule">Schedule</button>
         <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-log" aria-controls="tab-log" data-tab="log">Work log</button>
-        <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-insights" aria-controls="tab-insights" data-tab="insights">Stats and backup</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-insights" aria-controls="tab-insights" data-tab="insights">Stats</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-more" aria-controls="tab-more" data-tab="more">More options</button>
       </div>
       <button id="replayWelcomeBtn" type="button" class="btn-link">Run setup again</button>
     </div>
 
     <main>
-      <p id="lockedBanner" class="notice hidden" role="status">A locked session is running. You can't loosen blocking until it ends.</p>
+      <p id="lockedBanner" class="notice hidden" role="status">A focus timer that can't be stopped is running. You can't loosen anything until it ends.</p>
 
       <!-- Sites -->
       <section id="tab-sites" class="tab-panel" role="tabpanel" aria-labelledby="tab-button-sites">
-        <h2>Categories</h2>
-        <p>Block stops a site from opening. Pause makes you wait a few seconds first.</p>
+        <h2>What should happen when you open these?</h2>
+        <p><b>Block</b> keeps a site shut. <b>Wait</b> makes you wait a few seconds first. <b>Open</b> leaves it alone.</p>
         <table id="categoriesList" class="table"></table>
 
-        <h2>Short video feeds</h2>
-        <p>These stay blocked even when the rest of the site is allowed.</p>
-        <div id="subpathList"></div>
-
-        <h2>Your sites</h2>
-        <p>Rules you add here override the categories above.</p>
+        <h2>Your own sites</h2>
+        <p>These win over the groups above.</p>
         <form id="addRuleForm" class="add-rule">
           <label for="rulePatternInput" class="sr-only">Website address</label>
           <input id="rulePatternInput" type="text" aria-describedby="ruleError" placeholder="example.com or example.com/page" required>
           <select id="ruleActionSelect" aria-label="Rule">
             <option value="block">Block</option>
-            <option value="pause">Pause</option>
-            <option value="allow">Allow</option>
+            <option value="pause">Wait</option>
+            <option value="allow">Open</option>
           </select>
           <button type="submit" class="btn btn-primary">Add</button>
         </form>
@@ -78,124 +113,23 @@
         <div id="ruleFilterBar" class="filter" role="group" aria-label="Filter your sites">
           Show:
           <button type="button" class="btn-link" data-filter="all" aria-pressed="true">All</button>
-          <button type="button" class="btn-link" data-filter="block" aria-pressed="false">Blocked</button>
-          <button type="button" class="btn-link" data-filter="pause" aria-pressed="false">Paused</button>
-          <button type="button" class="btn-link" data-filter="allow" aria-pressed="false">Allowed</button>
+          <button type="button" class="btn-link" data-filter="block" aria-pressed="false">Block</button>
+          <button type="button" class="btn-link" data-filter="pause" aria-pressed="false">Wait</button>
+          <button type="button" class="btn-link" data-filter="allow" aria-pressed="false">Open</button>
         </div>
         <table id="customRulesList" class="table"></table>
+
+        <h2>Short videos</h2>
+        <p>These stay blocked even when the rest of the site is allowed.</p>
+        <div id="subpathList"></div>
       </section>
 
-      <!-- Pause -->
-      <section id="tab-pause" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-button-pause">
-        <h2>Pause</h2>
-        <label class="check">
-          <input id="optPauseEnabled" type="checkbox">
-          <span>Pause before opening sites</span>
-        </label>
-        <label class="check">
-          <input id="optPauseAll" type="checkbox">
-          <span>Pause before every website
-            <small>Except sites you allow and the pages skipped below.</small></span>
-        </label>
-
-        <h2>Pause screen</h2>
-        <div class="with-preview">
-          <div>
-            <fieldset>
-              <legend>Type</legend>
-              <div id="pauseStyleOptions"></div>
-            </fieldset>
-            <p class="field">
-              <label for="optPauseDuration">Wait time</label>
-              <select id="optPauseDuration"></select>
-            </p>
-            <p class="field">
-              <label for="optDefaultPass">Then allow the site for</label>
-              <select id="optDefaultPass"></select>
-            </p>
-          </div>
-
-          <div class="preview" aria-hidden="true">
-            <strong>example.com</strong>
-            <div id="previewCue"></div>
-            <div id="previewShape" class="preview-shape"></div>
-            <div id="previewIntentionMock" class="preview-input">What do you need here?</div>
-            <span class="preview-btn preview-btn-primary">Close tab</span>
-            <span class="preview-btn">Continue</span>
-          </div>
-        </div>
-
-        <h2>Repeat visits</h2>
-        <label class="check">
-          <input id="optEscalating" type="checkbox">
-          <span>Wait longer each time I reopen a site
-            <small>Adds 3 seconds per visit within an hour, up to 3 times the wait time or 15 seconds, whichever is longer.</small></span>
-        </label>
-        <label class="check">
-          <input id="optTopBar" type="checkbox">
-          <span>Show time left as a thin line at the top of the page</span>
-        </label>
-
-        <h2>Never pause</h2>
-        <label class="check">
-          <input id="optSkipAuth" type="checkbox">
-          <span>Login and payment pages
-            <small>Keeps "Sign in with Google" and similar logins working.</small></span>
-        </label>
-        <label class="check">
-          <input id="optSkipSearch" type="checkbox">
-          <span>Search engines
-            <small>Google, DuckDuckGo, Bing and others, unless you add a rule for them.</small></span>
-        </label>
-        <label class="check">
-          <input id="optSkipLocalhost" type="checkbox">
-          <span>Localhost and local network addresses</span>
-        </label>
-      </section>
-
-      <!-- Blocking -->
-      <section id="tab-focus" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-button-focus">
-        <h2>Turning blocking off</h2>
-        <fieldset>
-          <legend class="sr-only">How hard it is to turn blocking off</legend>
-          <div id="strictnessOptions"></div>
-        </fieldset>
-
-        <h2>Schedule</h2>
-        <p>Turns blocking on by itself at the times you set.</p>
+      <!-- Schedule -->
+      <section id="tab-schedule" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-button-schedule">
+        <h2>Turn on by itself</h2>
+        <p>Still turns on and off at the times you set here. You don't need this if you use the button.</p>
         <div id="schedulesList"></div>
-        <button id="addScheduleBtn" type="button" class="btn">Add schedule</button>
-
-        <h2>Blocked page</h2>
-        <p class="field field-wide">
-          <label for="optMantra">Message to show</label>
-          <input id="optMantra" type="text" maxlength="140">
-        </p>
-        <p class="field field-wide">
-          <label for="optCustomRedirect">Or open this page instead</label>
-          <input id="optCustomRedirect" type="text" maxlength="500" aria-describedby="redirectError" placeholder="https://">
-        </p>
-        <p id="redirectError" class="error hidden" role="alert"></p>
-
-        <h2>Appearance</h2>
-        <p class="field">
-          <label for="optTheme">Theme</label>
-          <select id="optTheme">
-            <option value="system">Same as system</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-        </p>
-
-        <h2>Keyboard shortcuts</h2>
-        <table class="table">
-          <tbody>
-            <tr><td>Turn blocking on or off</td><td id="blockingShortcut"></td></tr>
-            <tr><td>Turn pause on every website on or off</td><td id="pauseShortcut"></td></tr>
-            <tr><td>Close the tab from a pause or blocked page</td><td>Esc</td></tr>
-          </tbody>
-        </table>
-        <p class="muted">To change the first two, go to chrome://extensions/shortcuts.</p>
+        <button id="addScheduleBtn" type="button" class="btn">Add a time</button>
       </section>
 
       <!-- Work log -->
@@ -209,7 +143,7 @@
         <table id="workTotals" class="table totals"></table>
 
         <h2>Sessions</h2>
-        <p>Study sessions are added here automatically. You can add other work too.</p>
+        <p>Focus timers are added here by themselves. You can add other work too.</p>
         <div class="log-tools">
           <select id="logTypeFilter" aria-label="Show type"></select>
           <select id="logPeriodFilter" aria-label="Show period">
@@ -241,7 +175,7 @@
         <button id="moreWorkBtn" type="button" class="btn hidden">Show more</button>
 
         <h2>Types of work</h2>
-        <p>Pick one of these in the toolbar popup. Removing one keeps its sessions.</p>
+        <p>Pick one of these when you start a focus timer. Removing one keeps its sessions.</p>
         <table id="workTypes" class="table"></table>
         <p id="typeError" class="error hidden" role="alert"></p>
         <form id="addTypeForm" class="add-rule">
@@ -250,7 +184,7 @@
         </form>
       </section>
 
-      <!-- Stats and backup -->
+      <!-- Stats -->
       <section id="tab-insights" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-button-insights">
         <h2>Last 7 days</h2>
         <table class="table totals">
@@ -268,8 +202,131 @@
         <h2>Sites</h2>
         <table id="topDomainsList" class="table totals"></table>
         <p class="muted">Site stats are kept on this computer for 30 days. Your work log stays until you delete it.</p>
+      </section>
 
-        <h2>Backup</h2>
+      <!-- More options: folded, because most people never need them -->
+      <section id="tab-more" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-button-more">
+        <h2>More options</h2>
+        <p>Still works fine without changing any of these.</p>
+
+        <details id="more-strictness" class="fold">
+          <summary>Make it harder to turn off<small>For when you turn Still off too easily.</small></summary>
+          <div class="fold-body">
+        <fieldset>
+          <legend class="sr-only">How hard it is to turn Still off</legend>
+          <div id="strictnessOptions"></div>
+        </fieldset>
+          </div>
+        </details>
+
+        <details id="more-waiting" class="fold">
+          <summary>Waiting<small>How long you wait, and what you see.</small></summary>
+          <div class="fold-body">
+        <div class="with-preview">
+          <div>
+            <fieldset>
+              <legend>Type</legend>
+              <div id="pauseStyleOptions"></div>
+            </fieldset>
+            <p class="field">
+              <label for="optPauseDuration">Wait time</label>
+              <select id="optPauseDuration"></select>
+            </p>
+            <p class="field">
+              <label for="optDefaultPass">Then allow the site for</label>
+              <select id="optDefaultPass"></select>
+            </p>
+          </div>
+
+          <div class="preview" aria-hidden="true">
+            <strong>example.com</strong>
+            <div id="previewCue"></div>
+            <div id="previewShape" class="preview-shape"></div>
+            <div id="previewIntentionMock" class="preview-input">What do you need here?</div>
+            <span class="preview-btn preview-btn-primary">Close tab</span>
+            <span class="preview-btn">Continue</span>
+          </div>
+        </div>
+
+        <label class="check">
+          <input id="optPauseAll" type="checkbox">
+          <span>Wait before every website, not just the ones I chose
+            <small>Except sites set to Open, and the ones below.</small></span>
+        </label>
+        <label class="check">
+          <input id="optEscalating" type="checkbox">
+          <span>Wait longer each time I reopen a site
+            <small>Adds 3 seconds per visit within an hour, up to 3 times the wait time or 15 seconds, whichever is longer.</small></span>
+        </label>
+        <label class="check">
+          <input id="optTopBar" type="checkbox">
+          <span>Show time left as a thin line at the top of the page</span>
+        </label>
+
+        <h3>Never wait for</h3>
+        <label class="check">
+          <input id="optSkipAuth" type="checkbox">
+          <span>Login and payment pages
+            <small>Keeps "Sign in with Google" and similar logins working.</small></span>
+        </label>
+        <label class="check">
+          <input id="optSkipSearch" type="checkbox">
+          <span>Search engines
+            <small>Google, DuckDuckGo, Bing and others, unless you add a rule for them.</small></span>
+        </label>
+        <label class="check">
+          <input id="optSkipLocalhost" type="checkbox">
+          <span>Localhost and local network addresses</span>
+        </label>
+          </div>
+        </details>
+
+        <details id="more-blocked" class="fold">
+          <summary>Blocked page<small>What you see instead of a blocked site.</small></summary>
+          <div class="fold-body">
+        <p class="field field-wide">
+          <label for="optMantra">Message to show</label>
+          <input id="optMantra" type="text" maxlength="140">
+        </p>
+        <p class="field field-wide">
+          <label for="optCustomRedirect">Or open this page instead</label>
+          <input id="optCustomRedirect" type="text" maxlength="500" aria-describedby="redirectError" placeholder="https://">
+        </p>
+        <p id="redirectError" class="error hidden" role="alert"></p>
+          </div>
+        </details>
+
+        <details id="more-theme" class="fold">
+          <summary>Light or dark</summary>
+          <div class="fold-body">
+        <p class="field">
+          <label for="optTheme">Theme</label>
+          <select id="optTheme">
+            <option value="system">Same as system</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </p>
+          </div>
+        </details>
+
+        <details id="more-keys" class="fold">
+          <summary>Keyboard shortcuts</summary>
+          <div class="fold-body">
+        <table class="table">
+          <tbody>
+            <tr><td>Turn Still on or off</td><td id="blockingShortcut"></td></tr>
+            <tr><td>Turn waiting before every website on or off</td><td id="pauseShortcut"></td></tr>
+            <tr><td>Close the tab from a waiting or blocked page</td><td>Esc</td></tr>
+          </tbody>
+        </table>
+        <p class="muted">To change the first two, go to chrome://extensions/shortcuts.</p>
+          </div>
+        </details>
+
+        <details id="more-backup" class="fold">
+          <summary>Backup and reset<small>Save your settings to a file, or start over.</small></summary>
+          <div class="fold-body">
         <p>One file with your settings, stats and work log.</p>
         <p class="actions">
           <button id="exportBtn" type="button" class="btn">Export</button>
@@ -277,12 +334,14 @@
           <input id="importInput" type="file" accept="application/json" class="sr-only" tabindex="-1" aria-hidden="true">
         </p>
 
-        <h2>Reset</h2>
         <p class="actions">
           <button id="clearStatsBtn" type="button" class="btn">Clear stats</button>
           <button id="clearLogBtn" type="button" class="btn">Delete work log</button>
           <button id="resetDefaultsBtn" type="button" class="btn">Reset all settings</button>
         </p>
+          </div>
+        </details>
+
       </section>
     </main>
   </div>

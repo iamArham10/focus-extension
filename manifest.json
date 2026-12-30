@@ -70,13 +70,13 @@
       "suggested_key": {
         "default": "Alt+Shift+F"
       },
-      "description": "Turn blocking on or off"
+      "description": "Turn Still on or off"
     },
     "toggle-pause-all": {
       "suggested_key": {
         "default": "Alt+Shift+P"
       },
-      "description": "Turn pause on every website on or off"
+      "description": "Turn waiting before every website on or off"
     }
   }
 }

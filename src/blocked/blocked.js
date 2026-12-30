@@ -233,8 +233,9 @@ async function init() {
       modes.activeSession && !modes.sessionStrict && !modes.neverOpen && modes.phase.part < modes.phase.parts;
     if (modes.neverOpen) els.lockedNotice.textContent = 'You set blocked sites to never open.';
     else if (breakWillOpenIt) els.lockedNotice.textContent = "You can't open this site until the next break.";
-    else els.lockedNotice.textContent = "You can't open this site during the session.";
+    else els.lockedNotice.textContent = "You can't open this site until the focus timer ends.";
   } else if (isActuallyBlocked && !isSubpathBlock) {
+    els.lockedNotice.textContent = 'To turn Still off, click its icon in the toolbar.';
     els.emergencySection.classList.remove('hidden');
     setupEmergencyPass(config.blocking.strictness, domainKey, targetUrl.href);
   }

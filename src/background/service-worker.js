@@ -32,7 +32,14 @@ import {
   overlapsBlockedSite,
   parseTargetUrl
 } from '../shared/matcher.js';
-import { EARLY_SKEW_MS, computeSessionEnd, getEffectiveModes, getSessionPhase } from '../shared/schedule.js';
+import {
+  EARLY_SKEW_MS,
+  computeSessionEnd,
+  getEffectiveModes,
+  getScheduleChange,
+  getSessionPhase,
+  getTurnOnTime
+} from '../shared/schedule.js';
 import {
   RejectedChange,
   clearResultDraft,
@@ -229,18 +236,19 @@ async function runSyncAfter(previous) {
 async function updateBadge(config, nowMs = Date.now()) {
   const modes = getEffectiveModes(config, nowMs);
 
-  if (modes.snoozed) {
+  if (modes.snoozed && getTurnOnTime(config, nowMs) === config.snoozeUntil) {
     const mins = Math.max(1, Math.ceil(modes.snoozeRemainingMs / 60000));
-    await chrome.action.setBadgeText({ text: `${mins}m` });
+    const left = mins < 100 ? `${mins}m` : `${Math.round(mins / 60)}h`; // The badge has room for four characters
+    await chrome.action.setBadgeText({ text: left });
     await chrome.action.setBadgeBackgroundColor({ color: '#5c625e' });
-    await chrome.action.setTitle({ title: `Still: snoozed, ${mins} min left` });
+    await chrome.action.setTitle({ title: `Still is off, back on in ${left}` });
     return;
   }
 
   if (modes.activeSession) {
     const { onBreak, part, parts, phaseEndsAt } = modes.phase;
     const mins = Math.max(1, Math.ceil((phaseEndsAt - nowMs) / 60000));
-    const name = onBreak ? 'break' : parts > 1 ? `focus ${part} of ${parts}` : 'study session';
+    const name = onBreak ? 'break' : parts > 1 ? `focus ${part} of ${parts}` : 'focus timer';
     const suffix = modes.sessionStrict ? ' (strict)' : modes.sessionLocked ? ' (locked)' : '';
     await chrome.action.setBadgeText({ text: `${mins}m` });
     await chrome.action.setBadgeBackgroundColor({ color: onBreak ? '#1d7a50' : '#ffc91f' });
@@ -248,29 +256,15 @@ async function updateBadge(config, nowMs = Date.now()) {
     return;
   }
 
-  if (modes.blockingActive && modes.pauseAllActive) {
+  if (modes.blockingActive || modes.pauseActive) {
     await chrome.action.setBadgeText({ text: 'ON' });
     await chrome.action.setBadgeBackgroundColor({ color: '#ffc91f' });
-    await chrome.action.setTitle({ title: 'Still: blocking, and pausing every website' });
-    return;
-  }
-
-  if (modes.blockingActive) {
-    await chrome.action.setBadgeText({ text: 'ON' });
-    await chrome.action.setBadgeBackgroundColor({ color: '#ffc91f' });
-    await chrome.action.setTitle({ title: 'Still: blocking is on' });
-    return;
-  }
-
-  if (modes.pauseAllActive) {
-    await chrome.action.setBadgeText({ text: 'II' });
-    await chrome.action.setBadgeBackgroundColor({ color: '#5c625e' });
-    await chrome.action.setTitle({ title: 'Still: pausing every website' });
+    await chrome.action.setTitle({ title: 'Still is on' });
     return;
   }
 
   await chrome.action.setBadgeText({ text: '' });
-  await chrome.action.setTitle({ title: 'Still' });
+  await chrome.action.setTitle({ title: 'Still is off' });
 }
 
 /** Messages a tab, but gives up on one that can't answer, such as a tab showing an alert. */
@@ -417,6 +411,30 @@ function stopSession(cfg, nowMs) {
   cfg.session = createIdleSession();
 }
 
+function turnOn(cfg) {
+  cfg.blocking.enabled = true;
+  cfg.pause.enabled = true;
+  cfg.snoozeUntil = null;
+}
+
+/** Off means off: it ends a session, and holds off a schedule until that would have ended by itself. */
+function turnOff(cfg, nowMs) {
+  const { scheduleBlockActive, schedulePauseAllActive } = getEffectiveModes(cfg, nowMs);
+  cfg.blocking.enabled = false;
+  cfg.pause.enabled = false;
+  cfg.snoozeUntil =
+    scheduleBlockActive || schedulePauseAllActive
+      ? (getScheduleChange(cfg.schedules, nowMs) ?? nowMs + 24 * 60 * 60_000)
+      : null;
+  stopSession(cfg, nowMs);
+}
+
+async function syncPowerAlarms(config, nowMs) {
+  if (config.snoozeUntil) await chrome.alarms.create(SNOOZE_END_ALARM, { when: config.snoozeUntil });
+  else await chrome.alarms.clear(SNOOZE_END_ALARM);
+  await scheduleSessionAlarms(config.session, nowMs);
+}
+
 async function reconcileTimersAndRules(alarmName = null) {
   if (alarmName === SESSION_PHASE_ALARM) {
     // Alarms can fire slightly early. Wait it out, or the old phase would be applied again.
@@ -477,8 +495,8 @@ async function reconcileTimersAndRules(alarmName = null) {
   if (sessionJustEnded) {
     const [entry] = finished;
     await notify(
-      'Session finished',
-      entry ? `${entry.minutes} min of ${entry.type} logged. Open Still to add what you got done.` : 'Your session is over.'
+      'Focus timer finished',
+      entry ? `${entry.minutes} min of ${entry.type} logged. Open Still to add what you got done.` : 'Your focus timer is over.'
     );
   } else if (alarmName === SESSION_PHASE_ALARM) {
     await notifyPhase(updated.session, modesAfter);
@@ -523,7 +541,7 @@ async function handleSetSiteRule(rawPattern, action, sender) {
 
     if (action !== 'block') {
       if (modes.sessionLocked && (isBlocked || overlapsBlockedSite(pattern, rules, { includePaths: true }))) {
-        throw new RejectedChange('The session is locked until it ends.');
+        throw new RejectedChange("This focus timer can't be loosened until it ends.");
       }
       if (modes.neverOpen && isBlocked) {
         throw new RejectedChange('Blocked sites are set to never open. Change this in Settings.');
@@ -624,7 +642,7 @@ async function handleMessage(message, sender) {
       if (requestedType === 'block') {
         if (!fromBlockedPage) return { ok: false, error: 'Unauthorized' };
         if (modes.sessionLocked) {
-          return { ok: false, error: 'The session is locked until it ends.' };
+          return { ok: false, error: "You can't open this site until the focus timer ends." };
         }
         if (modes.neverOpen) {
           return { ok: false, error: 'Blocked sites are set to never open.' };
@@ -750,7 +768,7 @@ async function handleMessage(message, sender) {
 
       const updated = await updateConfig((cfg) => {
         if (getEffectiveModes(cfg, nowMs).sessionLocked) {
-          throw new RejectedChange('A locked session is already running.');
+          throw new RejectedChange("A focus timer that can't be stopped is already running.");
         }
         cfg.snoozeUntil = null;
         cfg.study = plan;
@@ -786,7 +804,7 @@ async function handleMessage(message, sender) {
 
       const updated = await updateConfig((cfg) => {
         if (getEffectiveModes(cfg, nowMs).sessionLocked) {
-          throw new RejectedChange("A locked session can't be ended early.");
+          throw new RejectedChange("This focus timer can't be stopped early.");
         }
         stopSession(cfg, nowMs);
         return cfg;
@@ -802,7 +820,7 @@ async function handleMessage(message, sender) {
       const snoozeUntil = nowMs + minutes * 60_000;
       const updated = await updateConfig((cfg) => {
         const modes = getEffectiveModes(cfg, nowMs);
-        if (modes.sessionLocked) throw new RejectedChange("You can't snooze a locked session.");
+        if (modes.sessionLocked) throw new RejectedChange("This focus timer can't be stopped early.");
         if (modes.neverOpen) throw new RejectedChange('Blocked sites are set to never open.');
         cfg.snoozeUntil = snoozeUntil;
         return cfg;
@@ -822,30 +840,22 @@ async function handleMessage(message, sender) {
       return applyConfig(updated, nowMs);
     }
 
-    // The popup's switches. They name only what changes, so an old popup can't undo newer settings.
-    case 'SET_SWITCHES': {
+    // The one on/off switch, in the popup and in Settings
+    case 'SET_POWER': {
       if (!trusted) return { ok: false, error: 'Unauthorized' };
 
       const updated = await updateConfig((cfg) => {
         const modes = getEffectiveModes(cfg, nowMs);
-        if (typeof message.blocking === 'boolean') {
-          if (!message.blocking && modes.sessionLocked) {
-            throw new RejectedChange('The session is locked until it ends.');
-          }
-          if (!message.blocking && modes.neverOpen) {
-            throw new RejectedChange('Blocked sites are set to never open. Change this in Settings.');
-          }
-          cfg.blocking.enabled = message.blocking;
-          if (message.blocking) cfg.snoozeUntil = null;
+        if (message.on) {
+          turnOn(cfg);
+          return cfg;
         }
-        if (typeof message.pause === 'boolean') {
-          cfg.pause.enabled = message.pause;
-          if (message.pause) cfg.snoozeUntil = null;
-        }
-        if (typeof message.pauseAll === 'boolean') cfg.pause.pauseAllWebsites = message.pauseAll;
+        if (modes.sessionLocked) throw new RejectedChange("This focus timer can't be stopped early.");
+        if (modes.neverOpen) throw new RejectedChange('Blocked sites are set to never open. Change this in Settings.');
+        turnOff(cfg, nowMs);
         return cfg;
       });
-      if (!updated.snoozeUntil) await chrome.alarms.clear(SNOOZE_END_ALARM);
+      await syncPowerAlarms(updated, nowMs);
       return applyConfig(updated, nowMs);
     }
 
@@ -961,9 +971,10 @@ function checkConfigUpdate(nextRaw, current, nowMs) {
   if (modes.sessionLocked) {
     next.snoozeUntil = null;
     next.blocking.enabled = current.blocking.enabled || next.blocking.enabled;
+    next.pause.enabled = next.blocking.enabled;
     next.blocking.strictness = current.blocking.strictness;
     if (doesConfigWeakenLockedBlocking(getActiveRules(current, modes), getActiveRules(next, modes))) {
-      throw new RejectedChange("You can't loosen blocking while a locked session is running.");
+      throw new RejectedChange("You can't loosen this until the focus timer ends.");
     }
   }
   return next;
@@ -1065,17 +1076,16 @@ chrome.commands.onCommand.addListener(async (command) => {
     if (command === 'toggle-blocking') {
       const updated = await updateConfig((cfg) => {
         const modes = getEffectiveModes(cfg, nowMs);
-        // A break still counts as on, or pressing this on one would switch permanent blocking on
-        const turningOff = modes.blockingActive || modes.breakOpensSites;
+        // A break still counts as on, or pressing this on one would leave Still on for good
+        const turningOff = modes.blockingActive || modes.pauseActive || modes.breakOpensSites;
         const mayTurnOff = !modes.sessionLocked && !['friction', 'strict'].includes(cfg.blocking.strictness);
         if (turningOff && !mayTurnOff) return cfg;
 
-        cfg.snoozeUntil = null;
-        cfg.blocking.enabled = !turningOff;
-        if (turningOff) stopSession(cfg, nowMs);
+        if (turningOff) turnOff(cfg, nowMs);
+        else turnOn(cfg);
         return cfg;
       });
-      if (!updated.session.active) await scheduleSessionAlarms(updated.session, nowMs);
+      await syncPowerAlarms(updated, nowMs);
       await applyConfig(updated, nowMs);
     } else if (command === 'toggle-pause-all') {
       const updated = await updateConfig((cfg) => {

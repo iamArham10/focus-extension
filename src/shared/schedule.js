@@ -54,6 +54,20 @@ export function isScheduleActiveAt(schedule, nowMs = Date.now()) {
   return false;
 }
 
+/** The next minute the schedules turn Still on or off, or null if that isn't within a week. */
+export function getScheduleChange(schedules, nowMs = Date.now()) {
+  const enabled = (schedules || []).filter((s) => s.enabled);
+  if (enabled.length === 0) return null;
+  const isActive = (ms) => enabled.some((s) => isScheduleActiveAt(s, ms));
+  const activeNow = isActive(nowMs);
+  const minute = new Date(nowMs).setSeconds(0, 0);
+  for (let i = 1; i <= 7 * 24 * 60; i++) {
+    const at = minute + i * 60_000;
+    if (isActive(at) !== activeNow) return at;
+  }
+  return null;
+}
+
 /** When a session ends: all the focus time plus the breaks between its parts. */
 export function computeSessionEnd(startedAt, minutes, parts, breakMinutes) {
   return startedAt + (minutes + (parts - 1) * breakMinutes) * 60_000;
@@ -155,10 +169,9 @@ export function getEffectiveModes(config, nowMs = Date.now()) {
   // A break opens sites even if blocking is otherwise always on, or it would not be a break
   const blockingActive = !breakOpensSites && (activeSession || manualBlockAlways || scheduleBlockActive);
 
-  const pauseActive = Boolean(config?.pause?.enabled || schedulePauseAllActive);
-  const pauseAllActive = Boolean(
-    (config?.pause?.enabled && config?.pause?.pauseAllWebsites) || schedulePauseAllActive
-  );
+  // A session or a schedule turns all of Still on, not just the blocking half
+  const pauseActive = Boolean(config?.pause?.enabled || schedulePauseAllActive || blockingActive);
+  const pauseAllActive = Boolean((pauseActive && config?.pause?.pauseAllWebsites) || schedulePauseAllActive);
 
   return {
     snoozed: false,
@@ -174,4 +187,12 @@ export function getEffectiveModes(config, nowMs = Date.now()) {
     pauseActive,
     pauseAllActive
   };
+}
+
+/** When Still will next turn on by itself, for while it is off. Null if it won't within a week. */
+export function getTurnOnTime(config, nowMs = Date.now()) {
+  const at = Math.max(nowMs, config.snoozeUntil || 0);
+  const { blockingActive, pauseActive } = getEffectiveModes({ ...config, snoozeUntil: null }, at);
+  // Turning Still off during a schedule lasts until that ends, so it can stay off after that too
+  return blockingActive || pauseActive ? at : getScheduleChange(config.schedules, at);
 }

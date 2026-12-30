@@ -2,7 +2,7 @@
 
 A Chrome extension that blocks distracting websites, or makes you wait a few seconds before they open.
 
-![Pause screen](docs/pause.png)
+![Waiting screen](docs/pause.png)
 
 ## Install
 
@@ -10,38 +10,47 @@ A Chrome extension that blocks distracting websites, or makes you wait a few sec
 2. Open `chrome://extensions`. This also works in Chromium, Brave and Edge, version 120 or newer.
 3. Turn on **Developer mode** in the top right.
 4. Click **Load unpacked** and pick the unzipped folder, the one with `manifest.json` in it.
-5. Choose which sites to block or pause on the setup page that opens.
+5. Answer the three questions on the page that opens.
 
 Keep the folder where it is. Chrome loads the extension from there.
 
-## What it does
+## How to use it
 
-- **Block** a site so it doesn't open, or **pause** it so you wait first. Set this from the toolbar for the site you're on, or for whole categories such as social media, video and news.
-- **Block short video feeds** (YouTube Shorts, Instagram Reels, Facebook Reels) without blocking the rest of the site.
-- **"Log in with Facebook", X and Reddit** keep working on other sites while those networks are blocked, except in Strict and Never open. You need to be logged in to the network already.
-- **Pause every website**, if you want. Login and payment pages, search engines and localhost are skipped by default.
-- **Limit your visit** to 5, 15 or 30 minutes. The pause screen comes back when time is up.
-- **Study sessions** of any length up to 8 hours. Split one into focus parts with breaks between, like 4 × 30 minutes with 5 minute breaks. You get a notification when a break starts, when it ends, and when the session is over.
-- **Three session modes**:
-  - *Normal*: blocked sites open on breaks, and you can stop any time.
-  - *Locked*: blocked sites open on breaks, but you can't stop early.
-  - *Strict*: blocked and paused sites don't open at all until the session ends, not even on breaks. If you also pause every website, the ones you haven't listed still just make you wait.
-- **Never open**: a setting that keeps blocked sites shut outside sessions too, and turns blocking on: no "open for 5 minutes" button, no snooze. Find it in Settings, under Blocking.
-- **Work log**: every session of a minute or longer is saved with the type of work, an optional note and how long you focused. Add past work by hand, edit entries, and download it all as a CSV file.
-- **Daily goal** and how many days in a row you met it.
-- **Saved as you go**: your popup choices, half-written notes, a running session and the log survive closing the popup or the browser. Export puts settings, stats and the log in one file.
-- **Schedules** that turn blocking on at set times.
-- **Snooze** everything for 5 minutes.
+Click the Still icon in the toolbar and press the big button. **Yellow means on, dark means off.** That's all you need day to day.
+
+<img src="docs/popup.png" width="694" alt="The toolbar popup twice: yellow with a Turn off button while Still is on, and dark with a Turn on button while it is off">
+
+The first time, Still asks three questions: which sites distract you, what should happen when you open one, and when it should be on.
+
+![Setup, step 1 of 3: Which sites distract you?](docs/setup.png)
+
+Each site or group of sites is set to one of three things:
+
+- **Open**: Still leaves it alone.
+- **Wait**: you wait a few seconds, then decide if you still want to open it.
+- **Block**: it doesn't open.
+
+## What else it can do
+
+- **Focus timer**: blocks your sites for up to 8 hours, with breaks if you want them. It asks how long, whether you want breaks, and whether you can stop early. You get a notification when a break starts, when it ends, and when time is up.
+- **Schedule**: turns Still on and off at set times. Turning it off by hand lasts until that time would have ended.
+- **Turn off for 5 minutes**: it turns itself back on.
+- **Short videos**: blocks YouTube Shorts, Instagram Reels and Facebook Reels without blocking the rest of the site.
+- **"Log in with Facebook", X and Reddit** keep working on other sites while those networks are blocked, except during a timer where nothing opens, and with Never open. You need to be logged in to the network already.
+- **Work log**: every focus timer of a minute or longer is saved with the type of work, an optional note and how long you focused. Add past work by hand, set a daily goal, and download it all as a CSV file.
+- **Stats**: visits stopped in the last 7 days.
+
+Under **More options** in Settings, for those who want them:
+
+- **Make it harder to turn off**: hold a button for 5 seconds, or choose Never open, where blocked sites stay shut until you change that setting.
+- **Waiting**: how long, what the screen shows, and whether to wait before every website. Login and payment pages, search engines and localhost are skipped by default.
+- **Blocked page** message, light or dark theme, backup and reset.
 
 ## Screenshots
 
-**Toolbar popup**
+**Focus timer**
 
-<img src="docs/popup.png" width="320" alt="Toolbar popup for setting up a study session, with buttons for the current site and pause options">
-
-**Study session running**
-
-<img src="docs/session.png" width="320" alt="Toolbar popup during a strict session, with time left and progress through its four parts">
+<img src="docs/session.png" width="340" alt="Toolbar popup with a running focus timer and a Stop the timer button">
 
 **Blocked site**
 
@@ -49,11 +58,11 @@ Keep the folder where it is. Chrome loads the extension from there.
 
 **Choosing sites**
 
-![Settings page with a table of categories, short video feeds and your own sites](docs/settings.png)
+![Settings page with groups of sites, each set to Open, Wait or Block](docs/settings.png)
 
-**Schedules and other blocking settings**
+**Schedule**
 
-![Settings page with schedules, blocked page message and theme](docs/schedule.png)
+![Settings page with the times Still turns on by itself](docs/schedule.png)
 
 **Work log**
 
@@ -67,19 +76,19 @@ Keep the folder where it is. Chrome loads the extension from there.
 
 | Shortcut | Action |
 | --- | --- |
-| Alt+Shift+F | Turn blocking on or off |
-| Alt+Shift+P | Turn pause on every website on or off |
-| Esc | Close the tab from a pause or blocked page |
+| Alt+Shift+F | Turn Still on or off |
+| Alt+Shift+P | Turn waiting before every website on or off |
+| Esc | Close the tab from a waiting or blocked page |
 
 You can change the first two at `chrome://extensions/shortcuts`.
 
 ## Limits
 
-Strict mode covers normal browsing in this browser. It can't stop you from removing the extension, using another browser, or using an incognito window. If you allow Still in incognito, blocked sites may show a Chrome error there instead of Still's blocked page.
+Still covers normal browsing in this browser, even with the strictest settings. It can't stop you from removing the extension, using another browser, or using an incognito window. If you allow Still in incognito, blocked sites may show a Chrome error there instead of Still's blocked page.
 
 ## Privacy
 
-There is no account, no tracking and no server. Settings, stats and the work log stay in your browser. Site stats are deleted after 30 days, and the work log stays until you delete it. The extension needs access to all websites so it can block or pause any site you choose.
+There is no account, no tracking and no server. Settings, stats and the work log stay in your browser. Site stats are deleted after 30 days, and the work log stays until you delete it. The extension needs access to all websites so it can work on any site you choose.
 
 ## Development
 

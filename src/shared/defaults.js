@@ -428,6 +428,10 @@ export function mergeConfig(raw) {
   const rawBlocking = raw.blocking && typeof raw.blocking === 'object' ? raw.blocking : {};
   const rawPause = raw.pause && typeof raw.pause === 'object' ? raw.pause : {};
 
+  // Still has one switch. Older versions kept two, so if either was on, Still is on.
+  const switches = [rawBlocking.enabled, rawPause.enabled].filter((value) => typeof value === 'boolean');
+  const isOn = switches.length > 0 ? switches.includes(true) : base.blocking.enabled;
+
   const durationSec = Number(rawPause.durationSec);
   const defaultPassMin = Number(rawPause.defaultPassMinutes);
 
@@ -436,7 +440,7 @@ export function mergeConfig(raw) {
     onboarded: typeof raw.onboarded === 'boolean' ? raw.onboarded : base.onboarded,
     theme: VALID_THEMES.has(raw.theme) ? raw.theme : base.theme,
     blocking: {
-      enabled: typeof rawBlocking.enabled === 'boolean' ? rawBlocking.enabled : base.blocking.enabled,
+      enabled: isOn,
       strictness: VALID_STRICTNESS.has(rawBlocking.strictness)
         ? rawBlocking.strictness
         : base.blocking.strictness,
@@ -450,7 +454,7 @@ export function mergeConfig(raw) {
           : ''
     },
     pause: {
-      enabled: typeof rawPause.enabled === 'boolean' ? rawPause.enabled : base.pause.enabled,
+      enabled: isOn,
       pauseAllWebsites:
         typeof rawPause.pauseAllWebsites === 'boolean'
           ? rawPause.pauseAllWebsites
