@@ -3,7 +3,6 @@
  */
 
 import { DEFAULT_MESSAGE, FRICTION_CONFIRM_PHRASE } from '../shared/defaults.js';
-import { drawSessionDial } from '../shared/dial.js';
 import { evaluateUrl, getBlockedPageTarget, getDomainPassKey } from '../shared/matcher.js';
 import { applyTheme, formatCountdown, getPhaseName } from '../shared/ui.js';
 
@@ -17,7 +16,6 @@ const els = {
   openSiteBtn: document.getElementById('openSiteBtn'),
   messageText: document.getElementById('messageText'),
   sessionPanel: document.getElementById('sessionPanel'),
-  dialSvg: document.getElementById('dialSvg'),
   sessionName: document.getElementById('sessionName'),
   sessionTimer: document.getElementById('sessionTimer'),
   closeTabBtn: document.getElementById('closeTabBtn'),
@@ -206,7 +204,6 @@ async function init() {
     const updateTimer = () => {
       const left = phaseEndsAt - Date.now();
       els.sessionTimer.textContent = formatCountdown(left);
-      drawSessionDial(els.dialSvg, config.session);
       if (left > 0 || !sessionTickerId) return;
       clearInterval(sessionTickerId);
       sessionTickerId = null;

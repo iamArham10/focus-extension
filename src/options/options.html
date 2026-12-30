@@ -11,33 +11,29 @@
 <body class="loading">
   <!-- First run: one question per screen -->
   <main id="welcomeView" class="page hidden">
-    <p id="welcomeCount" class="muted"></p>
-    <progress id="welcomeProgress" max="3" value="1" aria-hidden="true"></progress>
+    <div id="welcomeDots" class="dots" role="img"></div>
 
     <form id="welcomeForm" novalidate>
       <section class="welcome-step" data-step="1">
         <h1 tabindex="-1">Which sites distract you?</h1>
-        <p>Pick as many as you like.</p>
         <div id="welcomeCategories" class="cards"></div>
-        <label for="welcomeSiteInput" class="welcome-label">Any other sites?</label>
+        <label for="welcomeSiteInput" class="sr-only">Another site</label>
         <div class="add-rule">
-          <input id="welcomeSiteInput" type="text" placeholder="example.com" aria-describedby="welcomeError">
+          <input id="welcomeSiteInput" type="text" placeholder="Another site, like example.com" aria-describedby="welcomeError">
           <button id="welcomeAddBtn" type="button" class="btn">Add</button>
         </div>
         <div id="welcomeSites" class="chips"></div>
       </section>
 
       <section class="welcome-step" data-step="2">
-        <h1 tabindex="-1">What should happen when you open one?</h1>
-        <p>You can change this for each site later.</p>
+        <h1 tabindex="-1">What happens when you open one?</h1>
         <div id="welcomeActions" class="cards"></div>
       </section>
 
       <section class="welcome-step" data-step="3">
         <h1 tabindex="-1">When should Still be on?</h1>
-        <p>You can always turn it on or off yourself too.</p>
         <div id="welcomeTimes" class="cards"></div>
-        <div id="welcomeSchedule" class="welcome-schedule">
+        <div id="welcomeSchedule" class="panel-card">
           <div id="welcomeDays" class="schedule-row" role="group" aria-label="Days"></div>
           <div class="schedule-times">
             <input id="welcomeStart" type="time" aria-label="Start time">
@@ -50,12 +46,11 @@
       <section class="welcome-step" data-step="4">
         <h1 id="welcomeDoneTitle" tabindex="-1"></h1>
         <p id="welcomeDoneDetail"></p>
-        <h2>To turn it on or off</h2>
-        <ol class="how">
+                <ol class="how">
           <li><img src="../../icons/icon-48.png" alt="" width="32" height="32"><span>Click the Still icon at the top right of your browser.
             <small>Not there? Click the puzzle piece, then the pin next to Still.</small></span></li>
-          <li><span class="how-btn" aria-hidden="true">Turn off</span><span>Press the big button.
-            <small>Yellow means Still is on. Dark means it's off.</small></span></li>
+          <li><span class="power-switch" aria-checked="true" aria-hidden="true"></span><span>Tap the switch.
+            <small>Yellow means on. Grey means off.</small></span></li>
         </ol>
       </section>
 
@@ -70,21 +65,20 @@
 
   <!-- Settings -->
   <div id="dashboardView" class="layout">
-    <div class="side">
-      <h1>Still</h1>
-      <div id="powerBox" class="power-box">
-        <strong id="powerTitle"></strong>
-        <span id="powerDetail"></span>
-        <button id="powerBtn" type="button" class="btn"></button>
+    <header class="top">
+      <strong>Still</strong>
+      <div class="top-status">
+        <div id="powerTitle"></div>
+        <small id="powerDetail"></small>
       </div>
-      <div class="tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
-        <button type="button" class="tab active" role="tab" aria-selected="true" id="tab-button-sites" aria-controls="tab-sites" data-tab="sites">Sites</button>
-        <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-schedule" aria-controls="tab-schedule" data-tab="schedule">Schedule</button>
-        <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-log" aria-controls="tab-log" data-tab="log">Work log</button>
-        <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-insights" aria-controls="tab-insights" data-tab="insights">Stats</button>
-        <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-more" aria-controls="tab-more" data-tab="more">More options</button>
-      </div>
-      <button id="replayWelcomeBtn" type="button" class="btn-link">Run setup again</button>
+      <button id="powerBtn" type="button" class="power-switch" role="switch" aria-label="Still" aria-describedby="powerDetail"></button>
+    </header>
+
+    <div class="tabs" role="tablist" aria-label="Settings sections">
+      <button type="button" class="tab active" role="tab" aria-selected="true" id="tab-button-sites" aria-controls="tab-sites" data-tab="sites">Sites</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-schedule" aria-controls="tab-schedule" data-tab="schedule">Schedule</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-log" aria-controls="tab-log" data-tab="log">Activity</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" id="tab-button-more" aria-controls="tab-more" data-tab="more">More</button>
     </div>
 
     <main>
@@ -92,21 +86,14 @@
 
       <!-- Sites -->
       <section id="tab-sites" class="tab-panel" role="tabpanel" aria-labelledby="tab-button-sites">
-        <h2>What should happen when you open these?</h2>
-        <p><b>Block</b> keeps a site shut. <b>Wait</b> makes you wait a few seconds first. <b>Open</b> leaves it alone.</p>
+        <h2>Sites</h2>
         <table id="categoriesList" class="table"></table>
 
-        <h2>Your own sites</h2>
-        <p>These win over the groups above.</p>
+        <h2>My own sites</h2>
         <form id="addRuleForm" class="add-rule">
           <label for="rulePatternInput" class="sr-only">Website address</label>
-          <input id="rulePatternInput" type="text" aria-describedby="ruleError" placeholder="example.com or example.com/page" required>
-          <select id="ruleActionSelect" aria-label="Rule">
-            <option value="block">Block</option>
-            <option value="pause">Wait</option>
-            <option value="allow">Open</option>
-          </select>
-          <button type="submit" class="btn btn-primary">Add</button>
+          <input id="rulePatternInput" type="text" aria-describedby="ruleError" placeholder="example.com" required>
+          <button type="submit" class="btn btn-primary">Block</button>
         </form>
         <p id="ruleError" class="error hidden" role="alert"></p>
 
@@ -120,21 +107,21 @@
         <table id="customRulesList" class="table"></table>
 
         <h2>Short videos</h2>
-        <p>These stay blocked even when the rest of the site is allowed.</p>
+        <p>Blocked even when the rest of the site opens.</p>
         <div id="subpathList"></div>
       </section>
 
       <!-- Schedule -->
       <section id="tab-schedule" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-button-schedule">
-        <h2>Turn on by itself</h2>
-        <p>Still turns on and off at the times you set here. You don't need this if you use the button.</p>
+        <h2>Schedule</h2>
+        <p>Still turns on and off by itself at these times.</p>
         <div id="schedulesList"></div>
         <button id="addScheduleBtn" type="button" class="btn">Add a time</button>
       </section>
 
       <!-- Work log -->
       <section id="tab-log" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-button-log">
-        <h2>Time focused</h2>
+        <h2>Focus</h2>
         <p class="field">
           <label for="goalSelect">Daily goal</label>
           <select id="goalSelect"></select>
@@ -143,8 +130,7 @@
         <table id="workTotals" class="table totals"></table>
 
         <h2>Sessions</h2>
-        <p>Focus timers are added here by themselves. You can add other work too.</p>
-        <div class="log-tools">
+                <div class="log-tools">
           <select id="logTypeFilter" aria-label="Show type"></select>
           <select id="logPeriodFilter" aria-label="Show period">
             <option value="7">Last 7 days</option>
@@ -174,19 +160,8 @@
         <div id="workEntries"></div>
         <button id="moreWorkBtn" type="button" class="btn hidden">Show more</button>
 
-        <h2>Types of work</h2>
-        <p>Pick one of these when you start a focus timer. Removing one keeps its sessions.</p>
-        <table id="workTypes" class="table"></table>
-        <p id="typeError" class="error hidden" role="alert"></p>
-        <form id="addTypeForm" class="add-rule">
-          <input id="newTypeInput" type="text" maxlength="24" aria-label="New type of work" aria-describedby="typeError" placeholder="New type, like Design" required>
-          <button type="submit" class="btn">Add</button>
-        </form>
-      </section>
 
-      <!-- Stats -->
-      <section id="tab-insights" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-button-insights">
-        <h2>Last 7 days</h2>
+        <h2>Visits, last 7 days</h2>
         <table class="table totals">
           <tbody>
             <tr><td>Visits stopped</td><td id="kpiResisted">0</td></tr>
@@ -196,18 +171,19 @@
           </tbody>
         </table>
 
-        <h2>Visits stopped per day</h2>
+        <h2>Stopped per day</h2>
         <table id="weekChart" class="chart"></table>
 
-        <h2>Sites</h2>
+        <h2>Most visited</h2>
         <table id="topDomainsList" class="table totals"></table>
         <p class="muted">Site stats are kept on this computer for 30 days. Your work log stays until you delete it.</p>
       </section>
 
       <!-- More options: folded, because most people never need them -->
       <section id="tab-more" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-button-more">
-        <h2>More options</h2>
-        <p>Still works fine without changing any of these.</p>
+        <h2>More</h2>
+        <p>You don't need to change any of these.</p>
+        <div class="folds">
 
         <details id="more-strictness" class="fold">
           <summary>Make it harder to turn off<small>For when you turn Still off too easily.</small></summary>
@@ -296,6 +272,19 @@
           </div>
         </details>
 
+        <details id="more-types" class="fold">
+          <summary>Types of work<small>What you can pick when you start a focus timer.</small></summary>
+          <div class="fold-body">
+        <p>Removing one keeps its sessions.</p>
+        <table id="workTypes" class="table"></table>
+        <p id="typeError" class="error hidden" role="alert"></p>
+        <form id="addTypeForm" class="add-rule">
+          <input id="newTypeInput" type="text" maxlength="24" aria-label="New type of work" aria-describedby="typeError" placeholder="New type, like Design" required>
+          <button type="submit" class="btn">Add</button>
+        </form>
+          </div>
+        </details>
+
         <details id="more-theme" class="fold">
           <summary>Light or dark</summary>
           <div class="fold-body">
@@ -341,7 +330,8 @@
         </p>
           </div>
         </details>
-
+        </div>
+        <button id="replayWelcomeBtn" type="button" class="btn-link">Run setup again</button>
       </section>
     </main>
   </div>

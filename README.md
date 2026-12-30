@@ -16,9 +16,9 @@ Keep the folder where it is. Chrome loads the extension from there.
 
 ## How to use it
 
-Click the Still icon in the toolbar and press the big button. **Yellow means on, dark means off.** That's all you need day to day.
+Click the Still icon in the toolbar and tap the switch. **Yellow means on, grey means off.** That's all you need day to day.
 
-<img src="docs/popup.png" width="694" alt="The toolbar popup twice: yellow with a Turn off button while Still is on, and dark with a Turn on button while it is off">
+<img src="docs/popup.png" width="694" alt="The toolbar popup twice: yellow with the switch on, and grey with the switch off">
 
 The first time, Still asks three questions: which sites distract you, what should happen when you open one, and when it should be on.
 
@@ -38,9 +38,9 @@ Each site or group of sites is set to one of three things:
 - **Short videos**: blocks YouTube Shorts, Instagram Reels and Facebook Reels without blocking the rest of the site.
 - **"Log in with Facebook", X and Reddit** keep working on other sites while those networks are blocked, except during a timer where nothing opens, and with Never open. You need to be logged in to the network already.
 - **Work log**: every focus timer of a minute or longer is saved with the type of work, an optional note and how long you focused. Add past work by hand, set a daily goal, and download it all as a CSV file.
-- **Stats**: visits stopped in the last 7 days.
+- **Activity**: your focus time and the visits stopped in the last 7 days.
 
-Under **More options** in Settings, for those who want them:
+Under **More** in Settings, for those who want them:
 
 - **Make it harder to turn off**: hold a button for 5 seconds, or choose Never open, where blocked sites stay shut until you change that setting.
 - **Waiting**: how long, what the screen shows, and whether to wait before every website. Login and payment pages, search engines and localhost are skipped by default.
@@ -50,7 +50,7 @@ Under **More options** in Settings, for those who want them:
 
 **Focus timer**
 
-<img src="docs/session.png" width="340" alt="Toolbar popup with a running focus timer and a Stop the timer button">
+<img src="docs/session.png" width="340" alt="Toolbar popup with a running focus timer and a Stop button">
 
 **Blocked site**
 
@@ -64,13 +64,9 @@ Under **More options** in Settings, for those who want them:
 
 ![Settings page with the times Still turns on by itself](docs/schedule.png)
 
-**Work log**
+**Activity**
 
-![Work log with a daily goal, time per type of work and a list of sessions](docs/log.png)
-
-**Stats**
-
-![Settings page with visits stopped in the last 7 days](docs/stats.png)
+![Activity page with a daily goal, time per type of work and a list of sessions](docs/log.png)
 
 ## Keyboard shortcuts
 

@@ -35,6 +35,7 @@ const expandedCategories = new Set();
 let toastTimer = null;
 const armedConfirms = new Map(); // What waits for a second click: { timer, at }
 const DOUBLE_CLICK_MS = 600;
+const MIN_RULES_TO_FILTER = 9; // Fewer fit on the screen anyway
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const GOAL_OPTIONS = [0, 30, 60, 120, 180, 240, 300, 360, 480];
@@ -59,7 +60,7 @@ const PAUSE_STYLES = [
 ];
 
 const STRICTNESS_LEVELS = [
-  { id: 'gentle', title: 'Easy', desc: 'One click turns Still off.' },
+  { id: 'gentle', title: 'Easy', desc: 'One tap turns Still off.' },
   {
     id: 'friction',
     title: 'Slow me down',
@@ -80,20 +81,19 @@ const STRICTNESS_LEVELS = [
 const WELCOME_STEPS = 3; // Plus a last screen that says how to turn Still on and off
 const WELCOME_ACTIONS = [
   { id: 'block', title: 'Block it', desc: "The site doesn't open." },
-  { id: 'pause', title: 'Make me wait', desc: 'You wait a few seconds, then decide if you still want to open it.' }
+  { id: 'pause', title: 'Make me wait', desc: 'A few seconds, then you decide.' }
 ];
 const WELCOME_TIMES = [
   { id: 'always', title: 'All the time', desc: 'Until you turn it off.' },
-  { id: 'schedule', title: 'At set times', desc: 'It turns on and off by itself, for example during work.' },
-  { id: 'manual', title: 'Only when I turn it on', desc: 'It stays off until you press the button.' }
+  { id: 'schedule', title: 'At set times', desc: 'Like Monday to Friday, 9 to 5.' },
+  { id: 'manual', title: 'Only when I turn it on', desc: 'It stays off until you tap the switch.' }
 ];
 
 const els = {
   welcomeView: document.getElementById('welcomeView'),
   dashboardView: document.getElementById('dashboardView'),
   welcomeCategories: document.getElementById('welcomeCategories'),
-  welcomeCount: document.getElementById('welcomeCount'),
-  welcomeProgress: document.getElementById('welcomeProgress'),
+  welcomeDots: document.getElementById('welcomeDots'),
   welcomeForm: document.getElementById('welcomeForm'),
   welcomeSiteInput: document.getElementById('welcomeSiteInput'),
   welcomeAddBtn: document.getElementById('welcomeAddBtn'),
@@ -110,7 +110,6 @@ const els = {
   welcomeNextBtn: document.getElementById('welcomeNextBtn'),
   welcomeBackBtn: document.getElementById('welcomeBackBtn'),
   welcomeSettingsBtn: document.getElementById('welcomeSettingsBtn'),
-  powerBox: document.getElementById('powerBox'),
   powerTitle: document.getElementById('powerTitle'),
   powerDetail: document.getElementById('powerDetail'),
   powerBtn: document.getElementById('powerBtn'),
@@ -120,7 +119,6 @@ const els = {
   subpathList: document.getElementById('subpathList'),
   addRuleForm: document.getElementById('addRuleForm'),
   rulePatternInput: document.getElementById('rulePatternInput'),
-  ruleActionSelect: document.getElementById('ruleActionSelect'),
   ruleError: document.getElementById('ruleError'),
   ruleFilterBar: document.getElementById('ruleFilterBar'),
   customRulesList: document.getElementById('customRulesList'),
@@ -280,7 +278,7 @@ function openHash(hash) {
 }
 
 function setActiveTab(tabName) {
-  const validTabs = ['sites', 'schedule', 'log', 'insights', 'more'];
+  const validTabs = ['sites', 'schedule', 'log', 'more'];
   const nextTab = validTabs.includes(tabName) ? tabName : 'sites';
   if (nextTab !== activeTab) window.scrollTo(0, 0);
   activeTab = nextTab;
@@ -403,8 +401,11 @@ function renderWelcome() {
   for (const section of document.querySelectorAll('.welcome-step')) {
     section.classList.toggle('hidden', Number(section.dataset.step) !== welcomeStep);
   }
-  els.welcomeCount.textContent = isDone ? 'All set' : `Step ${welcomeStep} of ${WELCOME_STEPS}`;
-  els.welcomeProgress.value = Math.min(welcomeStep, WELCOME_STEPS);
+  els.welcomeDots.classList.toggle('hidden', isDone);
+  els.welcomeDots.setAttribute('aria-label', `Step ${welcomeStep} of ${WELCOME_STEPS}`);
+  els.welcomeDots.replaceChildren(
+    ...Array.from({ length: WELCOME_STEPS }, (_, i) => el('span', { className: i + 1 === welcomeStep ? 'now' : '' }))
+  );
   els.welcomeNextBtn.textContent = isDone ? 'Done' : welcomeStep === WELCOME_STEPS ? 'Finish' : 'Next';
   els.welcomeBackBtn.classList.toggle('hidden', welcomeStep === 1 || isDone);
   els.welcomeSettingsBtn.classList.toggle('hidden', !isDone);
@@ -412,7 +413,7 @@ function renderWelcome() {
   if (isDone) {
     const power = describePower(config, modes);
     els.welcomeDoneTitle.textContent = power.title;
-    els.welcomeDoneDetail.textContent = `${power.detail}.`;
+    els.welcomeDoneDetail.textContent = config.blocking.enabled ? 'Here is how to turn it off and on.' : `${power.detail}.`;
     return;
   }
 
@@ -433,7 +434,7 @@ function renderWelcome() {
   const shortsCard = checkRow({
     id: 'welcome-shorts',
     title: 'Short videos',
-    desc: 'YouTube Shorts and Reels, always blocked. The rest of the site still opens.',
+    desc: 'YouTube Shorts and Reels',
     checked: draft.shorts,
     onChange: (checked) => {
       draft.shorts = checked;
@@ -570,10 +571,9 @@ function applyWelcomeDraft() {
 /** The on/off switch, which looks and works like the one in the popup. */
 function renderPower() {
   const power = describePower(config, modes);
-  els.powerBox.classList.toggle('on', power.on);
   els.powerTitle.textContent = power.title;
   els.powerDetail.textContent = power.detail;
-  els.powerBtn.textContent = power.on ? 'Turn off' : 'Turn on';
+  els.powerBtn.setAttribute('aria-checked', String(power.on));
   els.powerBtn.disabled = Boolean(modes.sessionLocked);
 }
 
@@ -590,7 +590,7 @@ function renderCategories() {
     const editBtn = el(
       'button',
       { type: 'button', id: `edit-${catId}`, className: 'btn-link' },
-      isExpanded ? 'Close' : `${activeCount} of ${catDef.domains.length} sites`
+      isExpanded ? 'Close' : activeCount === catDef.domains.length ? `${activeCount} sites` : `${activeCount} of ${catDef.domains.length} sites`
     );
     editBtn.setAttribute('aria-expanded', String(isExpanded));
     editBtn.setAttribute('aria-label', `${isExpanded ? 'Close' : 'Choose'} ${catDef.label} sites`);
@@ -662,18 +662,10 @@ function renderSubpaths() {
 function renderCustomRules() {
   const locked = Boolean(modes?.sessionLocked);
 
-  // While locked, only allow adding new 'block' rules (prevent adding Allow/Pause bypasses)
-  for (const opt of els.ruleActionSelect.options) {
-    if (opt.value !== 'block') {
-      opt.disabled = locked;
-    }
-  }
-  if (locked && els.ruleActionSelect.value !== 'block') {
-    els.ruleActionSelect.value = 'block';
-  }
-
   const allRules = config.customRules || [];
-  els.ruleFilterBar.classList.toggle('hidden', allRules.length === 0);
+  const hasFilter = allRules.length >= MIN_RULES_TO_FILTER;
+  if (!hasFilter) ruleFilter = 'all';
+  els.ruleFilterBar.classList.toggle('hidden', !hasFilter);
   for (const b of els.ruleFilterBar.querySelectorAll('button[data-filter]')) {
     b.setAttribute('aria-pressed', String(b.dataset.filter === ruleFilter));
   }
@@ -1289,8 +1281,8 @@ for (const [index, btn] of tabs.entries()) {
   btn.addEventListener('keydown', (e) => {
     const last = tabs.length - 1;
     const target = {
-      ArrowDown: index === last ? 0 : index + 1,
-      ArrowUp: index === 0 ? last : index - 1,
+      ArrowRight: index === last ? 0 : index + 1,
+      ArrowLeft: index === 0 ? last : index - 1,
       Home: 0,
       End: last
     }[e.key];
@@ -1474,7 +1466,7 @@ els.addRuleForm.addEventListener('submit', async (e) => {
     return;
   }
 
-  const action = els.ruleActionSelect.value;
+  const action = 'block'; // Can be changed in the list
   const otherRules = (config.customRules || []).filter((r) => r.pattern !== pattern);
   if (otherRules.length >= MAX_CUSTOM_RULES) {
     els.ruleError.textContent = `You can add up to ${MAX_CUSTOM_RULES} sites. Remove one first.`;

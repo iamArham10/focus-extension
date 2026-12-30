@@ -11,7 +11,7 @@
 <body class="loading">
   <header class="header">
     <strong>Still</strong>
-    <button id="openOptionsBtn" type="button" class="btn-link">Settings</button>
+    <button id="openOptionsBtn" type="button" class="icon-btn" aria-label="Settings" title="Settings"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h7M15 6h2M3 14h2M10 14h7"/><circle cx="12.5" cy="6" r="2.3"/><circle cx="7.5" cy="14" r="2.3"/></svg></button>
   </header>
 
   <!-- Before setup is done, this is all there is -->
@@ -24,9 +24,9 @@
   <div id="homeView" class="hidden">
     <!-- The one switch -->
     <section id="powerCard" class="power">
+      <button id="powerBtn" type="button" class="power-switch" role="switch" aria-label="Still" aria-describedby="powerDetail"></button>
       <h1 id="powerTitle"></h1>
       <p id="powerDetail"></p>
-      <button id="powerBtn" type="button" class="btn btn-big"></button>
       <button id="snoozeBtn" type="button" class="btn-link">Turn off for 5 minutes</button>
     </section>
 
@@ -41,11 +41,11 @@
       </div>
       <div id="sessionWork" class="session-work"></div>
       <div id="sessionNext"></div>
-      <button id="endSessionBtn" type="button" class="btn btn-big">Stop the timer</button>
+      <button id="endSessionBtn" type="button" class="btn btn-primary btn-big">Stop</button>
     </section>
 
     <form id="finishForm" class="finish hidden">
-      <div id="finishTitle" class="row-title"></div>
+      <div id="finishTitle" class="finish-title"></div>
       <div class="finish-row">
         <input id="resultInput" type="text" maxlength="200" autocomplete="off" placeholder="What did you get done?" aria-label="What did you get done? Optional">
         <button type="submit" class="btn">Save</button>
@@ -53,32 +53,21 @@
       <button id="skipResultBtn" type="button" class="btn-link">Skip</button>
     </form>
 
-    <div id="siteRow" class="row row-stacked">
-      <div class="row-text">
-        <div id="siteDomain" class="row-title"></div>
-        <div id="siteHint" class="hint"></div>
+    <div id="siteRow" class="site">
+      <div class="site-name">
+        <strong id="siteDomain"></strong>
+        <span id="siteHint" class="muted"></span>
       </div>
       <div id="siteControl" class="choice" role="group" aria-label="What to do with this website">
         <button type="button" data-action="allow" aria-pressed="false">Open</button>
-        <button type="button" data-action="pause" aria-pressed="false">Wait first</button>
+        <button type="button" data-action="pause" aria-pressed="false">Wait</button>
         <button type="button" data-action="block" aria-pressed="false">Block</button>
       </div>
     </div>
 
-    <div class="row">
-      <div class="row-text">
-        <div class="row-title">Your sites</div>
-        <div id="sitesSummary" class="hint"></div>
-      </div>
-      <button id="changeSitesBtn" type="button" class="btn">Change</button>
-    </div>
-
-    <div id="timerRow" class="row">
-      <div class="row-text">
-        <div class="row-title">Focus timer</div>
-        <div class="hint">Blocks your sites until time is up</div>
-      </div>
-      <button id="openTimerBtn" type="button" class="btn">Set up</button>
+    <div class="links">
+      <button id="openTimerBtn" type="button" class="btn"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="11" r="6.5"/><path d="M10 7.5V11l2.3 1.6M8 2h4"/></svg>Focus timer</button>
+      <button id="changeSitesBtn" type="button" class="btn"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 5H17M7.5 10H17M7.5 15H17M3.2 5h.1M3.2 10h.1M3.2 15h.1"/></svg>My sites</button>
     </div>
 
     <button id="todayStats" type="button" class="btn-link today hidden" title="Open work log"></button>
@@ -87,18 +76,18 @@
   <!-- Focus timer: one question at a time -->
   <form id="studyForm" class="panel hidden">
     <div class="step-bar">
-      <button id="stepBackBtn" type="button" class="btn-link">Back</button>
-      <span id="stepCount"></span>
+      <button id="stepBackBtn" type="button" class="icon-btn" aria-label="Back"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg></button>
+      <div id="stepDots" class="dots" role="img"></div>
     </div>
 
     <section id="stepLength">
-      <h1 tabindex="-1">How long do you want to focus?</h1>
-      <div id="lengthControl" class="options">
+      <h1 tabindex="-1">How long?</h1>
+      <div id="lengthControl" class="options tiles">
         <button type="button" id="repeatBtn" class="option" data-minutes="repeat">Same as last time<small id="repeatHint"></small></button>
-        <button type="button" class="option" data-minutes="30">30 minutes</button>
+        <button type="button" class="option" data-minutes="30">30 min</button>
         <button type="button" class="option" data-minutes="60">1 hour</button>
         <button type="button" class="option" data-minutes="120">2 hours</button>
-        <button type="button" id="otherLengthBtn" class="option" data-minutes="other">Another length</button>
+        <button type="button" id="otherLengthBtn" class="option" data-minutes="other">Other</button>
       </div>
       <div id="customMinutesField" class="own hidden">
         <label for="customMinutesInput">Minutes</label>
@@ -108,7 +97,7 @@
     </section>
 
     <section id="stepBreaks">
-      <h1 tabindex="-1">Do you want breaks?</h1>
+      <h1 tabindex="-1">Want breaks?</h1>
       <div id="breakOptions" class="options"></div>
       <div id="customBreaks" class="own hidden">
         <select id="partsSelect" aria-label="Split into"></select>
@@ -120,7 +109,7 @@
     <section id="stepMode">
       <h1 tabindex="-1">Can you stop early?</h1>
       <div id="modeControl" class="options" role="group" aria-label="Can you stop early?"></div>
-      <div class="label">What are you working on?</div>
+      <div class="label">What are you doing?</div>
       <div class="work-row">
         <select id="typeSelect" aria-label="Type of work"></select>
         <input id="noteInput" type="text" maxlength="200" autocomplete="off" placeholder="Note (optional)" aria-label="Note, optional">

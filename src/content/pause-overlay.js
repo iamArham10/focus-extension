@@ -105,7 +105,7 @@
     const veil = document.createElement('still-veil-host');
     veil.id = VEIL_HOST_ID;
     veil.style.cssText = `all:initial!important;position:fixed!important;inset:0!important;z-index:2147483646!important;display:block!important;background:${
-      isDark ? '#1f2223' : '#f3f4f1'
+      isDark ? '#17191a' : '#fff'
     }!important;pointer-events:none!important;`;
     document.documentElement.appendChild(veil);
     // Strict fail-open safety timeout so a slow SW can never keep a page covered
@@ -130,7 +130,7 @@
       const cover = document.createElement('dialog');
       cover.id = VEIL_HOST_ID;
       cover.style.cssText = `all:initial!important;position:fixed!important;inset:0!important;z-index:2147483647!important;display:grid!important;place-items:center!important;width:100vw!important;height:100vh!important;font:600 24px sans-serif!important;background:${
-        isDark ? '#1f2223' : '#f3f4f1'
+        isDark ? '#17191a' : '#fff'
       }!important;color:${isDark ? '#f1f3ef' : '#17191a'}!important;`;
       cover.addEventListener('close', () => cover.isConnected && cover.showModal());
       document.documentElement.appendChild(cover);
@@ -311,13 +311,13 @@
   }
 
   function buildOverlayStyles(isDark) {
-    const page = isDark ? '#1f2223' : '#f3f4f1';
-    const field = isDark ? '#17191a' : '#fff';
+    const page = isDark ? '#17191a' : '#fff';
+    const soft = isDark ? '#262a2b' : '#f0f0ed';
+    const press = isDark ? '#363b3d' : '#e4e4e0';
+    const raised = isDark ? '#4a5052' : '#fff';
     const text = isDark ? '#f1f3ef' : '#17191a';
-    const muted = isDark ? '#a3a9a5' : '#5c625e';
-    const track = isDark ? '#2f3334' : '#e2e5df';
-    const line = isDark ? '#363a3b' : '#d9dcd5';
-    const lineStrong = isDark ? '#7a817d' : '#838984';
+    const muted = isDark ? '#adb3af' : '#5c625e';
+    const lineStrong = isDark ? '#7a817d' : '#8b918c';
     const error = isDark ? '#ff8f7d' : '#b32a19';
 
     return `
@@ -347,46 +347,51 @@
         inset: 0;
         display: flex;
         flex-direction: column;
-        padding: 0 clamp(20px, 6vw, 88px);
+        padding: 0 24px;
         overflow-y: auto;
         overscroll-behavior: contain;
         background: ${page};
         color: ${text};
-        font: 15px/1.45 '${FONT_FAMILY}', 'Helvetica Neue', Arial, sans-serif;
+        font: 16px/1.45 '${FONT_FAMILY}', 'Helvetica Neue', Arial, sans-serif;
         -webkit-font-smoothing: antialiased;
       }
       .main {
         display: flex;
         flex: 1 0 auto;
-        flex-wrap: wrap;
+        flex-direction: column;
         align-items: center;
-        gap: 40px clamp(40px, 7vw, 112px);
-        width: 100%;
-        max-width: 1120px;
-        margin: 0 auto;
-        padding: 40px 0;
+        justify-content: center;
+        padding: 28px 0;
+        text-align: center;
       }
+      /* The sun goes between the question and the buttons */
       .copy {
-        flex: 1 1 360px;
-        min-width: 0;
+        display: contents;
       }
       h1 {
-        max-width: 15ch;
-        margin: 0 0 28px;
-        font-size: clamp(34px, 5vw, 58px);
+        max-width: 20ch;
+        margin: 6px 0 0;
+        font-size: clamp(30px, 4.4vw, 48px);
         font-weight: 700;
         letter-spacing: -0.03em;
-        line-height: 1.04;
+        line-height: 1.08;
+        text-wrap: balance;
+      }
+      .timer {
+        order: 1;
+      }
+      .copy > :not(.site, h1) {
+        order: 2;
       }
       p {
-        margin: 0 0 12px;
+        margin: 0;
       }
       .site {
         overflow-wrap: anywhere;
         font-size: 18px;
       }
       .site strong {
-        font-weight: 650;
+        font-weight: 700;
       }
       .muted {
         color: ${muted};
@@ -396,10 +401,10 @@
         flex: 0 0 auto;
         display: grid;
         place-items: center;
-        width: clamp(200px, 26vw, 300px);
-        height: clamp(200px, 26vw, 300px);
-        font-size: 18px;
-        text-align: center;
+        width: clamp(170px, 32vh, 280px);
+        height: clamp(170px, 32vh, 280px);
+        margin: 26px 0;
+        font-size: 17px;
       }
       .shape {
         position: absolute;
@@ -409,7 +414,7 @@
       /* Grows as you breathe in, shrinks as you breathe out */
       .breathing .shape {
         background: #ffc91f;
-        transform: scale(calc(0.6 + 0.4 * var(--level, 0)));
+        transform: scale(calc(0.62 + 0.38 * var(--level, 0)));
         transition: transform 160ms linear;
       }
       .breathing .timer-text {
@@ -417,8 +422,8 @@
       }
       /* A ring that runs down */
       .counting .shape {
-        background: conic-gradient(#ffc91f calc((1 - var(--level, 0)) * 360deg), ${track} 0);
-        mask: radial-gradient(closest-side, transparent 80%, #000 80.5%);
+        background: conic-gradient(#ffc91f calc((1 - var(--level, 0)) * 360deg), ${soft} 0);
+        mask: radial-gradient(closest-side, transparent 84%, #000 84.5%);
       }
       .timer-text {
         position: relative;
@@ -426,109 +431,113 @@
       }
       .timer-text div:last-child {
         font-size: 44px;
-        font-weight: 600;
+        font-weight: 700;
         font-variant-numeric: tabular-nums;
         letter-spacing: -0.02em;
       }
       label {
-        display: block;
-        margin-bottom: 6px;
+        margin-bottom: 8px;
+        font-weight: 600;
       }
       input {
         width: 100%;
         max-width: 420px;
-        height: 44px;
-        padding: 0 12px;
-        border: 1px solid ${lineStrong};
-        border-radius: 8px;
-        background: ${field};
+        height: 50px;
+        padding: 0 16px;
+        border: 1.5px solid ${lineStrong};
+        border-radius: 14px;
+        background: ${page};
         color: ${text};
         font: inherit;
       }
       .reasons {
         display: flex;
         flex-wrap: wrap;
-        gap: 4px 18px;
-        margin: 10px 0 28px;
+        justify-content: center;
+        gap: 8px 18px;
+        margin: 12px 0 22px;
+        color: ${muted};
       }
       button {
         min-height: 46px;
         padding: 0 22px;
-        border: 1px solid ${lineStrong};
-        border-radius: 8px;
-        background: transparent;
+        border: 0;
+        border-radius: 14px;
+        background: ${soft};
         color: ${text};
         font: inherit;
-        font-size: 16px;
-        font-weight: 550;
+        font-weight: 600;
         cursor: pointer;
       }
       button:hover:not(:disabled) {
-        background: ${track};
+        background: ${press};
       }
       button:disabled {
-        opacity: 0.45;
+        opacity: 0.5;
         cursor: not-allowed;
       }
       button.primary {
-        border-color: #ffc91f;
-        background: #ffc91f;
-        color: #17191a;
-        font-weight: 650;
+        min-height: 54px;
+        padding: 0 44px;
+        background: ${isDark ? '#ffc91f' : '#17191a'};
+        color: ${isDark ? '#17191a' : '#fff'};
       }
       button.primary:hover:not(:disabled) {
-        border-color: #f2b900;
-        background: #f2b900;
+        background: ${isDark ? '#f2b900' : '#33383a'};
       }
       button.link {
         min-height: 0;
         padding: 0;
-        border: 0;
         background: none;
-        font-size: inherit;
+        color: inherit;
         font-weight: inherit;
         text-decoration: underline;
-        text-decoration-color: ${lineStrong};
-        text-underline-offset: 3px;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 4px;
       }
       button.link:hover:not(:disabled) {
         background: none;
-        text-decoration-color: currentColor;
+        text-decoration-thickness: 2px;
       }
       :focus-visible {
         outline: 2px solid ${text};
         outline-offset: 2px;
       }
       .continue {
-        margin-top: 32px;
+        margin-top: 24px;
       }
       .continue-row {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
+        justify-content: center;
         gap: 10px;
         margin-top: 8px;
       }
+      .continue-row > button {
+        min-width: 158px; /* So the row doesn't move as the seconds count down */
+      }
       .durations {
         display: flex;
-        padding: 3px;
-        border-radius: 8px;
-        background: ${track};
+        padding: 4px;
+        border-radius: 14px;
+        background: ${soft};
       }
       .durations button {
         min-height: 40px;
         padding: 0 13px;
-        border: 0;
-        border-radius: 6px;
+        border-radius: 10px;
+        background: none;
+        font-weight: 500;
         font-size: 15px;
         white-space: nowrap;
       }
       .durations button:hover:not(.active) {
-        background: ${line};
+        background: ${press};
       }
       .durations button.active {
-        background: ${text};
-        color: ${page};
+        background: ${raised};
+        font-weight: 700;
       }
       .sr-only {
         position: absolute;
@@ -552,23 +561,15 @@
       .footer {
         display: flex;
         flex-wrap: wrap;
-        justify-content: space-between;
+        justify-content: center;
         gap: 4px 24px;
-        width: 100%;
-        max-width: 1120px;
-        margin: 0 auto;
-        padding: 16px 0 20px;
-        border-top: 1px solid ${line};
+        padding: 12px 0 20px;
         color: ${muted};
         font-size: 14px;
       }
       .footer-links {
         display: flex;
-        gap: 20px;
-        color: ${text};
-      }
-      .footer-links button {
-        color: inherit;
+        gap: 24px;
       }
     `;
   }
@@ -618,7 +619,7 @@
 
     // Use native <dialog> + showModal() to enter Chrome's Top Layer and inert background page
     const dialog = document.createElement('dialog');
-    dialog.setAttribute('aria-label', `Pause before opening ${domain}`);
+    dialog.setAttribute('aria-label', `Wait before opening ${domain}`);
 
     const backdrop = document.createElement('div');
     backdrop.className = 'page';
@@ -631,7 +632,7 @@
     const siteLine = document.createElement('p');
     siteLine.className = 'site';
     const siteName = document.createElement('strong');
-    siteName.textContent = domain;
+    siteName.textContent = domain.replace(/^www\./, '');
     siteLine.appendChild(siteName);
     if (isReintervention) {
       siteLine.append(', your time is up');
@@ -798,7 +799,7 @@
       allowLink = document.createElement('button');
       allowLink.type = 'button';
       allowLink.className = 'link';
-      allowLink.textContent = 'Always allow this site';
+      allowLink.textContent = 'Always open this site';
       allowLink.disabled = true; // Only enabled after countdown finishes
       allowLink.addEventListener('click', async () => {
         if (submitting || allowLink.disabled) return;

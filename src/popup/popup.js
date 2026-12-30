@@ -5,7 +5,7 @@
  * questions that set up a focus timer.
  */
 
-import { CATEGORY_CATALOG, sanitizeStudyPlan } from '../shared/defaults.js';
+import { sanitizeStudyPlan } from '../shared/defaults.js';
 import { drawSessionDial } from '../shared/dial.js';
 import { computeSessionEnd, getDayKey } from '../shared/schedule.js';
 import {
@@ -67,14 +67,12 @@ const els = {
   siteDomain: document.getElementById('siteDomain'),
   siteHint: document.getElementById('siteHint'),
   siteControl: document.getElementById('siteControl'),
-  sitesSummary: document.getElementById('sitesSummary'),
   changeSitesBtn: document.getElementById('changeSitesBtn'),
-  timerRow: document.getElementById('timerRow'),
   openTimerBtn: document.getElementById('openTimerBtn'),
   todayStats: document.getElementById('todayStats'),
   studyForm: document.getElementById('studyForm'),
   stepBackBtn: document.getElementById('stepBackBtn'),
-  stepCount: document.getElementById('stepCount'),
+  stepDots: document.getElementById('stepDots'),
   stepLength: document.getElementById('stepLength'),
   lengthControl: document.getElementById('lengthControl'),
   repeatHint: document.getElementById('repeatHint'),
@@ -207,9 +205,9 @@ function renderBreakOptions() {
   const long = Math.round(minutes / 60);
   const options = [
     createOption('No breaks', '', () => setBreaks(1, plan.breakMinutes)),
-    createOption(`5 min break every ${each(short)}`, '', () => setBreaks(short, 5))
+    createOption(`Every ${each(short)}`, '5 minute breaks', () => setBreaks(short, 5))
   ];
-  if (long >= 2) options.push(createOption(`10 min break every ${each(long)}`, '', () => setBreaks(long, 10)));
+  if (long >= 2) options.push(createOption(`Every ${each(long)}`, '10 minute breaks', () => setBreaks(long, 10)));
   const own = createOption('Choose my own', '', () => {
     own.classList.add('hidden');
     toggle(els.customBreaks, true);
@@ -227,14 +225,14 @@ function renderBreakOptions() {
 
 function renderModeStep() {
   const hasBreaks = plan.parts > 1;
-  const onBreaks = hasBreaks && !state.modes.neverOpen ? 'Blocked sites open on breaks.' : '';
+  const onBreaks = hasBreaks && !state.modes.neverOpen ? 'Sites open on breaks' : '';
   const modes = [
-    { id: 'normal', title: 'Yes, any time', hint: onBreaks },
+    { id: 'normal', title: 'Yes', hint: onBreaks },
     { id: 'locked', title: 'No', hint: onBreaks },
     {
       id: 'strict',
-      title: 'No, and open nothing',
-      hint: `Sites that only make you wait are blocked too${hasBreaks ? ', even on breaks' : ''}.`
+      title: hasBreaks ? 'No, even on breaks' : 'No, and block everything',
+      hint: hasBreaks ? 'Your sites stay shut the whole time' : 'Sites set to Wait are blocked too'
     }
   ];
   els.modeControl.replaceChildren(
@@ -268,14 +266,17 @@ function renderModeStep() {
 
 function renderPlanSummary() {
   const end = computeSessionEnd(Date.now(), plan.minutes, plan.parts, plan.breakMinutes);
-  els.planSummary.textContent = `${describePlan(plan)}. Ends at ${formatClock(end)}.`;
+  els.planSummary.textContent = `${formatLength(plan.minutes)}${plan.parts > 1 ? ` in ${plan.parts} parts` : ''}, done at ${formatClock(end)}`;
 }
 
 function renderTimerSetup() {
   const steps = getSteps();
   for (const id of STEPS) toggle(els[id], id === step);
-  els.stepCount.textContent =
-    step === 'stepLength' ? 'Focus timer' : `Step ${steps.indexOf(step) + 1} of ${steps.length}`;
+  const at = steps.indexOf(step);
+  els.stepDots.setAttribute('aria-label', `Step ${at + 1} of ${steps.length}`);
+  els.stepDots.replaceChildren(
+    ...steps.map((_, i) => Object.assign(document.createElement('span'), { className: i <= at ? 'done' : '' }))
+  );
   // A hidden box with a bad value would silently stop the form from submitting
   els.customMinutesInput.disabled = step !== 'stepLength';
 
@@ -301,11 +302,13 @@ function renderSession() {
 
   els.sessionWork.textContent = [session.type, session.note].filter(Boolean).join(': ');
 
-  let next = '';
-  if (onBreak) next = modes.breakOpensSites ? 'Blocked sites are open. ' : 'Blocked sites stay blocked. ';
-  else if (part < parts) next = `Then a ${session.breakMinutes} min break. `;
-  const locked = modes.sessionLocked ? " It can't be stopped early." : '';
-  els.sessionNext.textContent = `${next}Ends at ${formatClock(session.endsAt)}.${locked}`;
+  const lines = [`Done at ${formatClock(session.endsAt)}`];
+  if (onBreak) lines.unshift(modes.breakOpensSites ? 'Sites are open' : 'Sites stay blocked');
+  else if (part < parts) lines.unshift(`Break at ${formatClock(phaseEndsAt)}`);
+  if (modes.sessionLocked) lines.push("Can't be stopped early");
+  els.sessionNext.replaceChildren(
+    ...lines.map((text) => Object.assign(document.createElement('div'), { textContent: text }))
+  );
   toggle(els.endSessionBtn, !modes.sessionLocked);
 }
 
@@ -409,11 +412,9 @@ function renderPower() {
   if (isTimerShown()) return;
 
   const stuckOn = power.on && modes.neverOpen;
-  els.powerCard.classList.toggle('on', power.on);
   els.powerTitle.textContent = power.title;
-  els.powerDetail.textContent = stuckOn ? 'You chose "Never open", so it only turns off in Settings' : power.detail;
-  els.powerBtn.textContent = stuckOn ? 'Open that setting' : power.on ? 'Turn off' : 'Turn on';
-  els.powerBtn.classList.toggle('btn-primary', !power.on);
+  els.powerDetail.textContent = stuckOn ? 'Set to "Never open". Tap to change that.' : power.detail;
+  els.powerBtn.setAttribute('aria-checked', String(power.on));
   toggle(els.snoozeBtn, power.on && !modes.passesDisabled);
 }
 
@@ -425,8 +426,9 @@ function renderSite() {
   const host = siteState.domainKey || siteState.domain;
   els.siteDomain.textContent = host;
   els.siteDomain.title = siteState.domain || host;
-  els.siteHint.textContent =
-    siteState.state !== 'allow' && !power.on ? 'Opens as usual while Still is off' : siteState.label || 'This site';
+  // Only when the choice below isn't what happens right now
+  const isInForce = siteState.state === 'allow' || (power.on && !modes.breakOpensSites && !siteState.isSafeListed);
+  els.siteHint.textContent = isInForce ? '' : power.on ? siteState.label : 'when on';
   for (const b of els.siteControl.querySelectorAll('button')) {
     const active = b.dataset.action === siteState.state;
     b.disabled = Boolean(
@@ -437,28 +439,14 @@ function renderSite() {
   }
 }
 
-/** What Still acts on, in words: "Blocks Social media and 2 sites. Wait first: Video." */
-function describeSites({ categories, customRules, pause }) {
-  const list = (action) => {
-    const names = Object.entries(CATEGORY_CATALOG)
-      .filter(([id]) => categories[id].enabled && categories[id].action === action)
-      .map(([, { label }]) => label);
-    const own = customRules.filter((r) => r.action === action).length;
-    if (own > 0) names.push(`${own} of your own`);
-    return names.join(', ');
-  };
-  const blocked = list('block');
-  const waiting = pause.pauseAllWebsites ? 'every other website' : list('pause');
-  const lines = [blocked && `Block: ${blocked}`, waiting && `Wait first: ${waiting}`].filter(Boolean);
-  return lines.length > 0 ? lines : ['None chosen yet'];
-}
-
 function render(resultDraft) {
   if (!state) return;
   const { config, modes } = state;
   applyTheme(config.theme);
 
   if (modes.activeSession) step = null; // One started from somewhere else
+  // Yellow all the way to the top while Still is on
+  document.body.classList.toggle('sunny', config.onboarded && !step && state.power.on);
   toggle(els.setupView, !config.onboarded);
   toggle(els.homeView, config.onboarded && !step);
   toggle(els.studyForm, config.onboarded && Boolean(step));
@@ -470,10 +458,7 @@ function render(resultDraft) {
 
   renderPower();
   renderSite();
-  els.sitesSummary.replaceChildren(
-    ...describeSites(config).map((text) => Object.assign(document.createElement('div'), { textContent: text }))
-  );
-  toggle(els.timerRow, !modes.activeSession);
+  toggle(els.openTimerBtn, !modes.activeSession);
   renderFinished(resultDraft);
   renderLiveStatus();
 }
@@ -807,7 +792,7 @@ els.customBreaksBtn.addEventListener('click', () => {
 
 els.typeSelect.addEventListener('change', () => {
   if (els.typeSelect.value === EDIT_TYPES) {
-    openSettings('log');
+    openSettings('types');
     return;
   }
   plan.type = els.typeSelect.value;

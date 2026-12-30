@@ -1,8 +1,8 @@
 /*
  * Shared look for the popup, settings and blocked page.
  *
- * The model is a desk timer: a black face, a light grey body, and one yellow part that matters.
- * Yellow = act or focus. Red = blocked. Green = rest or allowed. Nothing else is coloured.
+ * A sun over still water. Yellow = Still is on, or this is chosen. Ink = the one thing to press.
+ * Everything else is white or grey, with no lines or boxes where space will do.
  */
 
 @font-face {
@@ -17,39 +17,44 @@
 
   /* The same in both themes */
   --ink: #17191a;
-  --ink-raised: #2a2d2e;
-  --on-ink: #f1f3ef;
-  --on-ink-muted: #a3a9a5;
-  --yellow: #ffc91f;
-  --yellow-hover: #f2b900;
-  --red: #c8321f;
-  --green: #1d7a50;
-  --rest: #6cc79a; /* Green for use on ink */
+  --sun: #ffc91f;
 
-  --bg: #f3f4f1;
-  --field: #fff;
-  --track: #e2e5df;
+  --bg: #fff;
+  --soft: #f0f0ed; /* Ground for grouped things */
+  --ground: #f0f0ed; /* Behind cards */
+  --card: #fff;
+  --switch: #17191a;
+  --raised: #fff; /* The chosen part of a control on --soft */
+  --press: #e4e4e0;
+  --off: #7f8580;
   --text: #17191a;
   --text-muted: #5c625e;
-  --line: #d9dcd5;
-  --line-strong: #838984;
-  --chosen: #17191a;
-  --on-chosen: #f1f3ef;
+  --line: #e4e4e0;
+  --line-strong: #8b918c;
+  --action: #17191a;
+  --action-hover: #33383a;
+  --on-action: #fff;
   --danger: #b32a19;
-  --radius: 8px;
+  --radius: 14px;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #1f2223;
-  --field: #17191a;
-  --track: #2f3334;
+  --bg: #17191a;
+  --soft: #262a2b;
+  --ground: #17191a;
+  --card: #262a2b;
+  --switch: #4a5052;
+  --raised: #4a5052;
+  --press: #363b3d;
+  --off: #868d89;
   --text: #f1f3ef;
-  --text-muted: #a3a9a5;
-  --line: #363a3b;
+  --text-muted: #adb3af;
+  --line: #363b3d;
   --line-strong: #7a817d;
-  --chosen: #f1f3ef;
-  --on-chosen: #17191a;
+  --action: #ffc91f;
+  --action-hover: #f2b900;
+  --on-action: #17191a;
   --danger: #ff8f7d;
 }
 
@@ -57,15 +62,21 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #1f2223;
-    --field: #17191a;
-    --track: #2f3334;
+    --bg: #17191a;
+    --soft: #262a2b;
+    --ground: #17191a;
+    --card: #262a2b;
+    --switch: #4a5052;
+    --raised: #4a5052;
+    --press: #363b3d;
+    --off: #868d89;
     --text: #f1f3ef;
-    --text-muted: #a3a9a5;
-    --line: #363a3b;
+    --text-muted: #adb3af;
+    --line: #363b3d;
     --line-strong: #7a817d;
-    --chosen: #f1f3ef;
-    --on-chosen: #17191a;
+    --action: #ffc91f;
+    --action-hover: #f2b900;
+    --on-action: #17191a;
     --danger: #ff8f7d;
   }
 }
@@ -80,7 +91,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 15px/1.45 'Hanken Grotesk', 'Helvetica Neue', Arial, sans-serif;
+  font: 16px/1.45 'Hanken Grotesk', 'Helvetica Neue', Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -96,17 +107,17 @@ select {
   outline-offset: 2px;
 }
 
-/* Checkboxes, radios and switches */
+/* Checkboxes and radios */
 input[type="checkbox"],
 input[type="radio"] {
   flex-shrink: 0;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   margin: 0;
   border: 1.5px solid var(--line-strong);
-  border-radius: 4px;
+  border-radius: 7px;
   appearance: none;
-  background: var(--field) center / 12px no-repeat;
+  background: var(--bg) center / 14px no-repeat;
   cursor: pointer;
 }
 
@@ -115,26 +126,51 @@ input[type="radio"] {
 }
 
 input[type="checkbox"]:checked {
-  border-color: var(--ink);
-  background-color: var(--yellow);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2317191a' stroke-width='2.2'%3E%3Cpath d='M2 6.2 4.8 9 10 3.2'/%3E%3C/svg%3E");
+  border-color: var(--sun);
+  background-color: var(--sun);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2317191a' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 6.2 4.8 9 10 3.2'/%3E%3C/svg%3E");
 }
 
 input[type="radio"]:checked {
-  border: 5px solid var(--chosen);
+  border: 7px solid var(--sun);
+  background: var(--ink);
 }
 
-input[type="checkbox"].switch {
-  width: 38px;
-  height: 22px;
+/* The switch: a sun that slides across. The same button in the popup and in Settings. */
+.power-switch {
+  --size: 58px;
+  --gap: 7px;
+  position: relative;
+  flex-shrink: 0;
+  width: calc(var(--size) * 2 + var(--gap) * 2 + 2px);
+  height: calc(var(--size) + var(--gap) * 2);
+  padding: 0;
   border: 0;
-  border-radius: 11px;
-  background: radial-gradient(circle at 11px 11px, #fff 8px, transparent 8.5px) var(--line-strong);
-  transition: background-position 0.15s;
+  border-radius: 100px;
+  background: var(--off);
+  cursor: pointer;
+  transition: background 0.25s;
 }
 
-input[type="checkbox"].switch:checked {
-  background: radial-gradient(circle at 27px 11px, var(--ink) 8px, transparent 8.5px) var(--yellow);
+.power-switch::after {
+  content: '';
+  position: absolute;
+  top: var(--gap);
+  left: var(--gap);
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.25s, background 0.25s;
+}
+
+.power-switch[aria-checked="true"] {
+  background: var(--ink);
+}
+
+.power-switch[aria-checked="true"]::after {
+  background: var(--sun);
+  transform: translateX(calc(var(--size) + 2px));
 }
 
 input[type="text"],
@@ -142,47 +178,44 @@ input[type="number"],
 input[type="time"],
 input[type="date"],
 select {
-  height: 36px;
-  padding: 0 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: var(--field);
+  height: 44px;
+  padding: 0 14px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--bg);
   color: var(--text);
 }
 
 select {
-  padding-right: 28px;
+  padding-right: 32px;
   appearance: none;
-  background: var(--field) right 10px center / 10px no-repeat
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%237f8681' stroke-width='1.8'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E");
+  background: var(--bg) right 13px center / 11px no-repeat
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%237f8681' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E");
   cursor: pointer;
 }
 
 /* Buttons */
 .btn {
-  min-height: 36px;
-  padding: 0 16px;
-  border: 1px solid var(--line-strong);
+  min-height: 44px;
+  padding: 0 20px;
+  border: 0;
   border-radius: var(--radius);
-  background: transparent;
-  font-weight: 550;
+  background: var(--soft);
+  font-weight: 600;
   cursor: pointer;
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--track);
+  background: var(--press);
 }
 
 .btn-primary {
-  border-color: var(--yellow);
-  background: var(--yellow);
-  color: var(--ink);
-  font-weight: 650;
+  background: var(--action);
+  color: var(--on-action);
 }
 
 .btn-primary:hover:not(:disabled) {
-  border-color: var(--yellow-hover);
-  background: var(--yellow-hover);
+  background: var(--action-hover);
 }
 
 .btn-link {
@@ -190,13 +223,35 @@ select {
   border: 0;
   background: none;
   text-decoration: underline;
-  text-decoration-color: var(--line-strong);
-  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
   cursor: pointer;
 }
 
 .btn-link:hover:not(:disabled) {
-  text-decoration-color: currentColor;
+  text-decoration-thickness: 2px;
+}
+
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+
+svg.icon {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 button:disabled,
@@ -206,58 +261,44 @@ select:disabled {
   cursor: not-allowed;
 }
 
-/* One choice out of a few */
+/* Open, Wait or Block. Used for the current site, and in the lists in Settings. */
 .choice {
-  display: flex;
-  padding: 3px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 4px;
   border-radius: var(--radius);
-  background: var(--track);
+  background: var(--soft);
 }
 
 .choice button {
-  flex: 1;
-  height: 30px;
-  padding: 0 10px;
+  height: 40px;
+  padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 10px;
   background: none;
-  font-weight: 550;
-  white-space: nowrap;
+  font-weight: 500;
   cursor: pointer;
 }
 
 .choice button:hover:not(:disabled):not(.active) {
-  background: var(--line);
+  background: var(--press);
 }
 
 .choice .active {
-  background: var(--chosen);
-  color: var(--on-chosen);
-}
-
-/* A site rule means the same thing, and looks the same, everywhere */
-.choice .active[data-action="block"] {
-  background: var(--red);
-  color: #fff;
+  background: var(--sun);
+  color: var(--ink);
+  font-weight: 700;
   opacity: 1;
 }
 
-.choice .active[data-action="pause"] {
-  background: var(--yellow);
-  color: var(--ink);
-}
-
 .choice .active[data-action="allow"] {
-  background: var(--green);
-  color: #fff;
+  background: var(--raised);
+  color: var(--text);
 }
 
-/* The study dial, always on ink */
+/* The time left, drawn as a ring on yellow */
 .dial {
   position: relative;
-  border-radius: 50%;
-  background: var(--ink);
-  color: var(--on-ink);
 }
 
 .dial svg {
@@ -268,29 +309,24 @@ select:disabled {
 
 .dial circle {
   fill: none;
-  stroke-width: 15;
+  stroke-width: 11;
 }
 
 .dial-focus {
-  stroke: var(--yellow);
+  stroke: var(--ink);
 }
 
 .dial-break {
-  stroke: var(--rest);
+  stroke: #fff;
 }
 
 .dial-spent {
-  opacity: 0.24;
+  opacity: 0.18;
 }
 
-.dial-tick {
-  stroke: #6d7370;
-  stroke-width: 1;
-}
-
+.dial-tick,
 .dial-hand {
-  stroke: #fff;
-  stroke-width: 3;
+  display: none;
 }
 
 .dial-text {
@@ -300,21 +336,21 @@ select:disabled {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  line-height: 1.2;
+  line-height: 1.3;
   text-align: center;
 }
 
 .dial-time {
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
 }
 
 .notice {
-  padding: 10px 14px;
+  padding: 14px 20px;
   border-radius: var(--radius);
-  background: var(--yellow);
+  background: var(--sun);
   color: var(--ink);
 }
 
@@ -332,6 +368,7 @@ select:disabled {
 
   input[type="checkbox"],
   input[type="radio"],
+  .power-switch,
   .dial {
     forced-color-adjust: none;
   }
@@ -358,4 +395,12 @@ select:disabled {
 /* Until the page is filled in, so it never shows the wrong state first */
 .loading > * {
   visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
 }

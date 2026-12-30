@@ -2,83 +2,68 @@ body {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
-  padding: 0 clamp(20px, 6vw, 88px);
+  font-size: 17px;
 }
 
-.page {
+main {
   display: flex;
-  flex: 1;
-  flex-wrap: wrap;
+  flex-direction: column;
   align-items: center;
-  gap: 48px clamp(40px, 7vw, 112px);
-  width: 100%;
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: 48px 0;
-}
-
-.copy {
-  flex: 1 1 360px;
-  min-width: 0;
+  padding: clamp(40px, 10vh, 104px) 24px 40px;
+  text-align: center;
 }
 
 h1 {
-  max-width: 14ch;
-  margin: 0 0 20px;
-  font-size: clamp(38px, 6vw, 68px);
+  max-width: 18ch;
+  margin: 0;
+  font-size: clamp(34px, 5vw, 56px);
   font-weight: 700;
   letter-spacing: -0.03em;
-  line-height: 1.02;
+  line-height: 1.06;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 p {
   max-width: 46ch;
-  margin: 0 0 8px;
+  margin: 0;
 }
 
 .message {
-  font-size: 20px;
+  margin-top: 14px;
+  font-size: 19px;
 }
 
 .buttons {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 10px;
-  margin-top: 28px;
+  margin: 30px 0 14px;
 }
 
 .buttons .btn,
 .pass .btn {
-  height: 46px;
-  padding: 0 22px;
-  font-size: 16px;
+  height: 54px;
+  padding: 0 32px;
 }
 
-.btn-open {
-  border-color: var(--green);
-  background: var(--green);
-  color: #fff;
-}
-
-.btn-open:hover:not(:disabled) {
-  background: #17643f;
-}
-
-.dial {
-  flex: 0 0 auto;
-  width: clamp(240px, 30vw, 340px);
-  height: clamp(240px, 30vw, 340px);
-  padding: 14px;
-  font-size: 17px;
-}
-
-.dial-time {
-  font-size: clamp(48px, 6vw, 68px);
+.muted {
+  font-size: 15px;
 }
 
 .pass {
-  margin-top: 24px;
+  margin-top: 10px;
+  color: var(--text-muted);
+  font-size: 15px;
+}
+
+.pass #passDrawer {
+  color: var(--text);
+}
+
+.pass p {
+  margin-bottom: 10px;
 }
 
 .pass p:focus {
@@ -86,27 +71,84 @@ p {
 }
 
 .pass input {
-  height: 44px;
   display: block;
+  width: 340px;
+  max-width: 100%;
+  margin: 0 auto 10px;
+}
+
+/* A sun over still water */
+.scene {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.sun {
+  display: grid;
+  place-items: center;
+  width: min(440px, 84vw);
+  aspect-ratio: 2 / 1;
+  padding-top: 5%;
+  border-radius: 1000px 1000px 0 0;
+  background: var(--sun);
+  color: var(--ink);
+  text-align: center;
+}
+
+.sun .dial-time {
+  font-size: clamp(48px, 14vw, 76px);
+}
+
+.water {
   width: 100%;
-  max-width: 340px;
-  margin-bottom: 10px;
+  padding: 16px 24px 18px;
+  background: var(--ink);
+  color: #d5d9d5;
+}
+
+:root[data-theme="dark"] .water {
+  background: #0b0c0d;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .water {
+    background: #0b0c0d;
+  }
+}
+
+.ripples {
+  display: grid;
+  justify-items: center;
+  gap: 13px;
+}
+
+.ripples i {
+  width: min(400px, 76vw);
+  height: 9px;
+  border-radius: 9px;
+  background: var(--sun);
+}
+
+.ripples i:nth-child(2) {
+  width: min(290px, 55vw);
+}
+
+.ripples i:nth-child(3) {
+  width: min(170px, 32vw);
 }
 
 .footer {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 4px 24px;
-  width: 100%;
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: 16px 0 20px;
-  border-top: 1px solid var(--line);
-  color: var(--text-muted);
+  margin-top: 22px;
   font-size: 14px;
 }
 
-.footer .btn-link {
-  margin-left: auto;
-  color: var(--text);
+.water :focus-visible {
+  outline-color: var(--sun);
 }

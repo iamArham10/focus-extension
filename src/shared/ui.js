@@ -40,21 +40,21 @@ export function describePower(config, modes, nowMs = Date.now()) {
     return { on: true, title: 'Focus timer is on', detail: `Ends at ${formatWhen(config.session.endsAt, nowMs)}` };
   }
   if (!modes.snoozed && config.blocking.enabled) {
-    return { on: true, title: 'Still is on', detail: 'Until you turn it off' };
+    return { on: true, title: 'Still is on', detail: 'Tap to turn off' };
   }
   if (!modes.snoozed && (modes.scheduleBlockActive || modes.schedulePauseAllActive)) {
     const change = getScheduleChange(config.schedules, nowMs);
     return {
       on: true,
       title: 'Still is on',
-      detail: change ? `Your schedule turns it off at ${formatWhen(change, nowMs)}` : 'Turned on by your schedule'
+      detail: change ? `Turns off at ${formatWhen(change, nowMs)}` : 'Turned on by your schedule'
     };
   }
   const turnOnTime = getTurnOnTime(config, nowMs);
   return {
     on: false,
     title: 'Still is off',
-    detail: turnOnTime ? `Turns on by itself at ${formatWhen(turnOnTime, nowMs)}` : 'Every site opens as usual'
+    detail: turnOnTime ? `Turns on at ${formatWhen(turnOnTime, nowMs)}` : 'Every site opens'
   };
 }
 
